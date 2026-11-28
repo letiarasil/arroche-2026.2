@@ -1,17 +1,17 @@
 import React from 'react';
 import { View, Text, Image, TouchableOpacity, StyleSheet, Dimensions } from 'react-native';
-import { FontAwesome, Feather } from '@expo/vector-icons';
+import { FontAwesome } from '@expo/vector-icons';
 import { colors } from '../constants/colors';
+import { resolveTrailImage } from '../services/trailImages';
 
 const { width } = Dimensions.get('window');
 // Calcula largura para grade de 2 colunas com padding
 const CARD_WIDTH = (width - 48) / 2;
 
 export default function GuideTrailCard({ item, onEdit, onPress }) {
-  const imageSource =
-    typeof item.image === 'string'
-      ? { uri: item.image }
-      : item.image || { uri: 'https://via.placeholder.com/400x200' };
+  const imageSource = resolveTrailImage(
+    item.imageUrl || item.image || item.imageKey || item.coverImageKey || item.coverImage
+  );
 
   return (
     <TouchableOpacity

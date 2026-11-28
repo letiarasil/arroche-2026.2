@@ -20,9 +20,14 @@ import { colors } from '../constants/colors';
 import { auth } from '../services/firebase';
 import { useAuth } from '../contexts/AuthContext';
 import { createGuideTrail } from '../services/trailService';
-import { uploadImageToStorage } from '../services/storageService';
+import { uploadImageToCloudinary } from '../services/cloudinaryService';
 import { checkGuideHasBankingInfo } from '../services/guideService';
+import { formatAndValidateDateInput, formatAndValidateTimeInput, isValidDateString, isValidTimeString } from '../utils/dateValidation';
 import MenuGuia from '../components/MenuGuia';
+
+function isLocalUri(value) {
+  return typeof value === 'string' && (value.startsWith('file://') || value.startsWith('content://'));
+}
 
 export default function CadastrarEvento({ navigation }) {
   const { user, userProfile, guideProfile, isLoggedIn, isGuide, loading: authLoading } = useAuth();
@@ -185,49 +190,11 @@ export default function CadastrarEvento({ navigation }) {
   };
 
   const handleDateManualChange = (text) => {
-    const digits = text.replace(/\D/g, '').slice(0, 8);
-    let day = digits.slice(0, 2);
-    let month = digits.slice(2, 4);
-    const year = digits.slice(4, 8);
-
-    if (day.length === 2) {
-      const dayNum = parseInt(day, 10);
-      if (dayNum > 31) day = '31';
-      if (dayNum === 0) day = '01';
-    }
-
-    if (month.length === 2) {
-      const monthNum = parseInt(month, 10);
-      if (monthNum > 12) month = '12';
-      if (monthNum === 0) month = '01';
-    }
-
-    let formatted = day;
-    if (month.length > 0) formatted += `/${month}`;
-    if (year.length > 0) formatted += `/${year}`;
-
-    setDate(formatted);
+    setDate(formatAndValidateDateInput(text));
   };
 
   const handleTimeManualChange = (text) => {
-    const digits = text.replace(/\D/g, '').slice(0, 4);
-    let hours = digits.slice(0, 2);
-    let mins = digits.slice(2, 4);
-
-    if (hours.length === 2) {
-      const hNum = parseInt(hours, 10);
-      if (hNum > 23) hours = '23';
-    }
-
-    if (mins.length === 2) {
-      const mNum = parseInt(mins, 10);
-      if (mNum > 59) mins = '59';
-    }
-
-    let formatted = hours;
-    if (mins.length > 0) formatted += `:${mins}`;
-
-    setDepartureTime(formatted);
+    setDepartureTime(formatAndValidateTimeInput(text));
   };
 
   // --- SELETORES INTERATIVOS DE DATA E HORÁRIO ---
@@ -342,39 +309,13 @@ export default function CadastrarEvento({ navigation }) {
       return;
     }
 
-    const partsDate = date.trim().split('/');
-    if (partsDate.length !== 3) {
-      Alert.alert('Data Inválida', 'Informe uma data válida no formato dia/mês/ano (ex: 27/10/2026).');
-      return;
-    }
-    const dayVal = parseInt(partsDate[0], 10);
-    const monthVal = parseInt(partsDate[1], 10);
-    const yearVal = parseInt(partsDate[2], 10);
-    const daysInMonth = new Date(yearVal, monthVal, 0).getDate();
-
-    if (
-      isNaN(dayVal) || isNaN(monthVal) || isNaN(yearVal) ||
-      monthVal < 1 || monthVal > 12 ||
-      dayVal < 1 || dayVal > daysInMonth ||
-      yearVal < 2024 || yearVal > 2035
-    ) {
-      Alert.alert('Data Inválida', 'Por favor, informe uma data válida no formato dia/mês/ano.');
+    if (!isValidDateString(date)) {
+      Alert.alert('Data Inválida', 'Por favor, informe uma data válida no formato dia/mês/ano (ex: 27/10/2026).');
       return;
     }
 
-    const partsTime = departureTime.trim().split(':');
-    if (partsTime.length !== 2) {
-      Alert.alert('Horário Inválido', 'Informe o horário de saída no formato HH:MM (ex: 07:30).');
-      return;
-    }
-    const hourVal = parseInt(partsTime[0], 10);
-    const minuteVal = parseInt(partsTime[1], 10);
-    if (
-      isNaN(hourVal) || isNaN(minuteVal) ||
-      hourVal < 0 || hourVal > 23 ||
-      minuteVal < 0 || minuteVal > 59
-    ) {
-      Alert.alert('Horário Inválido', 'Informe um horário válido entre 00:00 e 23:59.');
+    if (!isValidTimeString(departureTime)) {
+      Alert.alert('Horário Inválido', 'Informe um horário válido entre 00:00 e 23:59 (ex: 07:30).');
       return;
     }
 
@@ -393,17 +334,26 @@ export default function CadastrarEvento({ navigation }) {
     setUploadProgressText('Processando foto de capa...');
 
     try {
-      const coverTimestamp = Date.now();
-      const coverStoragePath = `trails/${guideUid}/cover_${coverTimestamp}.jpg`;
-      const coverDownloadUrl = await uploadImageToStorage(coverImageUri, coverStoragePath);
+      let coverDownloadUrl = null;
+      if (coverImageUri) {
+        if (isLocalUri(coverImageUri)) {
+          coverDownloadUrl = await uploadImageToCloudinary(coverImageUri, `arroche/trails/${guideUid}`);
+        } else {
+          coverDownloadUrl = coverImageUri;
+        }
+      }
 
       const galleryDownloadUrls = [];
       if (galleryUris.length > 0) {
         setUploadProgressText(`Processando fotos adicionais (${galleryUris.length})...`);
         for (let i = 0; i < galleryUris.length; i++) {
-          const galleryStoragePath = `trails/${guideUid}/gallery_${coverTimestamp}_${i}.jpg`;
-          const url = await uploadImageToStorage(galleryUris[i], galleryStoragePath);
-          galleryDownloadUrls.push(url);
+          const gUri = galleryUris[i];
+          if (isLocalUri(gUri)) {
+            const url = await uploadImageToCloudinary(gUri, `arroche/trails/${guideUid}`);
+            if (url) galleryDownloadUrls.push(url);
+          } else if (gUri) {
+            galleryDownloadUrls.push(gUri);
+          }
         }
       }
 

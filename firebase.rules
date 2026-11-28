@@ -205,6 +205,9 @@ service cloud.firestore {
              (!('checkedAt' in data) || data.checkedAt == null || data.checkedAt is timestamp || data.checkedAt is string) &&
              (!('createdAt' in data) || data.createdAt is timestamp || data.createdAt is string) &&
              (!('updatedAt' in data) || data.updatedAt is timestamp || data.updatedAt is string) &&
+             (!('companions' in data) || data.companions is list) &&
+             (!('paymentMethod' in data) || data.paymentMethod is string) &&
+             (!('totalPrice' in data) || data.totalPrice is number) &&
              (!('id' in data) || (data.id is string && data.id.size() <= 128));
     }
 

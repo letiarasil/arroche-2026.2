@@ -635,7 +635,22 @@ export const addTrailSubscription = async (trailId, subscriberData) => {
 
     const netDeltaTickets = requestedTickets - previousActiveTickets;
 
+    const rawCompanions = Array.isArray(subscriberData?.companions) ? subscriberData.companions : [];
     const localId = `sub_${Date.now()}_${Math.random().toString(36).substring(2, 7)}`;
+
+    const normalizedCompanions = rawCompanions
+      .map((c, i) => {
+        const compName = typeof c === 'string' ? c.trim() : (c?.name || '').trim();
+        if (!compName) return null;
+        return {
+          id: typeof c === 'object' && c?.id ? String(c.id) : `${localId}_comp_${i}`,
+          name: compName,
+          present: typeof c === 'object' ? Boolean(c.present) : false,
+          checkedAt: typeof c === 'object' ? (c.checkedAt || null) : null,
+        };
+      })
+      .filter(Boolean);
+
     const basePayload = {
       ...subscriberData,
       userId: hikerId,
@@ -644,6 +659,7 @@ export const addTrailSubscription = async (trailId, subscriberData) => {
       email: subscriberData.email || 'aventureiro@arroche.app',
       avatar: subscriberData.avatar || null,
       ticketCount: requestedTickets,
+      companions: normalizedCompanions,
       present: Boolean(subscriberData.present),
       status: 'confirmada',
     };
@@ -709,6 +725,20 @@ export const addTrailSubscription = async (trailId, subscriberData) => {
     return persistedItem;
   } catch (firestoreErr) {
     const localId = `sub_${Date.now()}_${Math.random().toString(36).substring(2, 7)}`;
+    const rawCompanions = Array.isArray(subscriberData?.companions) ? subscriberData.companions : [];
+    const normalizedCompanions = rawCompanions
+      .map((c, i) => {
+        const compName = typeof c === 'string' ? c.trim() : (c?.name || '').trim();
+        if (!compName) return null;
+        return {
+          id: typeof c === 'object' && c?.id ? String(c.id) : `${localId}_comp_${i}`,
+          name: compName,
+          present: typeof c === 'object' ? Boolean(c.present) : false,
+          checkedAt: typeof c === 'object' ? (c.checkedAt || null) : null,
+        };
+      })
+      .filter(Boolean);
+
     const fallbackPayload = {
       ...subscriberData,
       userId: hikerId,
@@ -718,6 +748,7 @@ export const addTrailSubscription = async (trailId, subscriberData) => {
       email: subscriberData.email || 'aventureiro@arroche.app',
       avatar: subscriberData.avatar || null,
       ticketCount: requestedTickets,
+      companions: normalizedCompanions,
       present: Boolean(subscriberData.present),
       status: 'confirmada',
       createdAt: new Date().toISOString(),
@@ -876,29 +907,72 @@ export const toggleParticipantAttendance = async (trailId, subscriptionId, isPre
 
   const targetId = String(subscriptionId);
   const localStamp = Date.now();
+  const isCompanionTarget = targetId.includes('_comp_');
 
   if (localSubscriptionsCache[trailId]) {
-    localSubscriptionsCache[trailId] = localSubscriptionsCache[trailId].map((sub) =>
-      String(sub.id) === targetId || String(sub.localId) === targetId
-        ? { ...sub, present: Boolean(isPresent), _localAttendanceAt: localStamp }
-        : sub
-    );
+    localSubscriptionsCache[trailId] = localSubscriptionsCache[trailId].map((sub) => {
+      // Caso 1: É o titular da reserva
+      if (String(sub.id) === targetId || String(sub.localId) === targetId) {
+        return { ...sub, present: Boolean(isPresent), _localAttendanceAt: localStamp };
+      }
+
+      // Caso 2: É um acompanhante desta reserva
+      if (isCompanionTarget && Array.isArray(sub.companions)) {
+        const hasMatchingComp = sub.companions.some(
+          (c, idx) => String(c?.id) === targetId || `${String(sub.id)}_comp_${idx}` === targetId || `${String(sub.localId)}_comp_${idx}` === targetId
+        );
+        if (hasMatchingComp) {
+          const updatedCompanions = sub.companions.map((c, idx) => {
+            if (String(c?.id) === targetId || `${String(sub.id)}_comp_${idx}` === targetId || `${String(sub.localId)}_comp_${idx}` === targetId) {
+              return { ...c, present: Boolean(isPresent), checkedAt: isPresent ? localStamp : null };
+            }
+            return c;
+          });
+          return { ...sub, companions: updatedCompanions, _localAttendanceAt: localStamp };
+        }
+      }
+      return sub;
+    });
     notifyLocalSubscriptionListeners(trailId);
   }
 
   try {
-    const subDocRef = doc(db, 'trails', trailId, 'subscriptions', targetId);
-    await withTimeout(
-      setDoc(
-        subDocRef,
-        {
-          present: Boolean(isPresent),
-          checkedAt: isPresent ? serverTimestamp() : null,
-        },
-        { merge: true }
-      ),
-      3000
-    );
+    if (isCompanionTarget) {
+      // Localiza a reserva pai para persistir o array de acompanhantes no Firestore
+      const parentSub = (localSubscriptionsCache[trailId] || []).find((sub) =>
+        Array.isArray(sub.companions) &&
+        sub.companions.some(
+          (c, idx) => String(c?.id) === targetId || `${String(sub.id)}_comp_${idx}` === targetId || `${String(sub.localId)}_comp_${idx}` === targetId
+        )
+      );
+      if (parentSub && parentSub.id) {
+        const subDocRef = doc(db, 'trails', trailId, 'subscriptions', String(parentSub.id));
+        await withTimeout(
+          setDoc(
+            subDocRef,
+            {
+              companions: parentSub.companions,
+              updatedAt: serverTimestamp(),
+            },
+            { merge: true }
+          ),
+          3000
+        );
+      }
+    } else {
+      const subDocRef = doc(db, 'trails', trailId, 'subscriptions', targetId);
+      await withTimeout(
+        setDoc(
+          subDocRef,
+          {
+            present: Boolean(isPresent),
+            checkedAt: isPresent ? serverTimestamp() : null,
+          },
+          { merge: true }
+        ),
+        3000
+      );
+    }
   } catch (err) {
     console.warn('Aviso ao sincronizar presença no Firestore (mantido localmente):', err?.message);
   }

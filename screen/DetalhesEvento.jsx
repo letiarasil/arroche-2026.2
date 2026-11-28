@@ -92,6 +92,8 @@ export default function DetalhesEvento({ navigation, route }) {
   const [reservedTicketCount, setReservedTicketCount] = useState(
     Math.max(1, Number(initialItem?.reservedTicketCount ?? initialItem?.ticketCount ?? 1) || 1)
   );
+  const [showCompanionsModal, setShowCompanionsModal] = useState(false);
+  const [companionNames, setCompanionNames] = useState([]);
   const [remainingSpots, setRemainingSpots] = useState(initialSpots);
   const [isSubscribed, setIsSubscribed] = useState(() =>
     checkIsSubscribed(eventId) || checkIsSubscribed(event?.id)
@@ -295,6 +297,41 @@ export default function DetalhesEvento({ navigation, route }) {
       return;
     }
 
+    // Se a reserva for de apenas 1 vaga, mantém o fluxo atual de inscrição sem etapas extras
+    if (ticketCount === 1) {
+      proceedToPayment([]);
+      return;
+    }
+
+    // Se a reserva for de 2 ou mais vagas, abre o modal solicitando o nome dos acompanhantes
+    const neededCompanions = ticketCount - 1;
+    setCompanionNames((prev) => {
+      const next = [];
+      for (let i = 0; i < neededCompanions; i++) {
+        next.push(prev[i] || '');
+      }
+      return next;
+    });
+    setShowCompanionsModal(true);
+  };
+
+  const handleConfirmCompanions = () => {
+    const trimmed = companionNames.map((n) => (n || '').trim());
+    const hasEmpty = trimmed.some((n) => !n);
+
+    if (hasEmpty) {
+      Alert.alert(
+        'Acompanhantes obrigatórios',
+        'Por favor, preencha o nome de todos os acompanhantes para que o guia possa realizar a chamada corretamente.'
+      );
+      return;
+    }
+
+    setShowCompanionsModal(false);
+    proceedToPayment(trimmed);
+  };
+
+  const proceedToPayment = (companionsList = []) => {
     setReservedTicketCount(ticketCount);
     navigation?.navigate('PagamentoTrilha', {
       event: {
@@ -302,6 +339,7 @@ export default function DetalhesEvento({ navigation, route }) {
         remainingSpots,
       },
       ticketCount,
+      companions: companionsList,
       totalPrice: (event.price * ticketCount).toFixed(2).replace('.', ','),
     });
   };
@@ -757,6 +795,78 @@ export default function DetalhesEvento({ navigation, route }) {
       {keyboardHeight === 0 && (
         <Menu activeTab="Trilhas" navigation={navigation} />
       )}
+
+      {/* Modal de identificação dos acompanhantes */}
+      <Modal
+        visible={showCompanionsModal}
+        transparent
+        animationType="fade"
+        onRequestClose={() => setShowCompanionsModal(false)}
+      >
+        <KeyboardAvoidingView
+          behavior={Platform.OS === 'ios' ? 'padding' : undefined}
+          style={styles.modalOverlay}
+        >
+          <View style={styles.companionsModalCard}>
+            <TouchableOpacity
+              style={styles.modalCloseButton}
+              onPress={() => setShowCompanionsModal(false)}
+              activeOpacity={0.8}
+            >
+              <Feather name="x" size={20} color="#111827" />
+            </TouchableOpacity>
+
+            <View style={styles.companionsIconCircle}>
+              <Feather name="users" size={22} color={colors.primary} />
+            </View>
+
+            <Text style={styles.companionsModalTitle}>
+              Quem, além de você, vai nessa aventura?
+            </Text>
+            <Text style={styles.companionsModalSubtitle}>
+              Informe o nome de cada acompanhante para que o guia possa realizar a chamada corretamente.
+            </Text>
+
+            <ScrollView
+              style={{ maxHeight: 220, width: '100%', marginBottom: 16 }}
+              showsVerticalScrollIndicator={false}
+              keyboardShouldPersistTaps="handled"
+            >
+              {companionNames.map((name, idx) => (
+                <View key={`companion_input_${idx}`} style={styles.companionInputGroup}>
+                  <Text style={styles.companionInputLabel}>
+                    Nome do {idx + 1}º acompanhante *
+                  </Text>
+                  <TextInput
+                    style={styles.companionInput}
+                    placeholder={`Ex: Acompanhante ${idx + 1}`}
+                    placeholderTextColor="#9CA3AF"
+                    value={name}
+                    onChangeText={(text) => {
+                      setCompanionNames((prev) => {
+                        const copy = [...prev];
+                        copy[idx] = text;
+                        return copy;
+                      });
+                    }}
+                    autoCapitalize="words"
+                  />
+                </View>
+              ))}
+            </ScrollView>
+
+            <TouchableOpacity
+              style={styles.confirmCompanionsButton}
+              onPress={handleConfirmCompanions}
+              activeOpacity={0.85}
+            >
+              <Text style={styles.confirmCompanionsButtonText}>
+                Continuar para pagamento
+              </Text>
+            </TouchableOpacity>
+          </View>
+        </KeyboardAvoidingView>
+      </Modal>
 
       <Modal
         visible={showConfirmationModal}
@@ -1388,5 +1498,81 @@ const styles = StyleSheet.create({
     color: '#C85A17',
     fontSize: 14,
     fontWeight: '600',
+  },
+  companionsModalCard: {
+    width: '100%',
+    maxWidth: 340,
+    backgroundColor: '#FFFFFF',
+    borderRadius: 24,
+    paddingVertical: 24,
+    paddingHorizontal: 20,
+    alignItems: 'center',
+    position: 'relative',
+    shadowColor: '#000',
+    shadowOffset: { width: 0, height: 4 },
+    shadowOpacity: 0.2,
+    shadowRadius: 10,
+    elevation: 6,
+  },
+  companionsIconCircle: {
+    width: 48,
+    height: 48,
+    borderRadius: 24,
+    backgroundColor: '#E8F5E9',
+    justifyContent: 'center',
+    alignItems: 'center',
+    marginBottom: 12,
+  },
+  companionsModalTitle: {
+    fontSize: 17,
+    fontWeight: '700',
+    color: '#111827',
+    textAlign: 'center',
+    marginBottom: 8,
+    lineHeight: 22,
+    paddingHorizontal: 6,
+  },
+  companionsModalSubtitle: {
+    fontSize: 13,
+    color: '#4B5563',
+    textAlign: 'center',
+    marginBottom: 16,
+    lineHeight: 18,
+    paddingHorizontal: 8,
+  },
+  companionInputGroup: {
+    width: '100%',
+    marginBottom: 12,
+  },
+  companionInputLabel: {
+    fontSize: 12.5,
+    fontWeight: '600',
+    color: '#374151',
+    marginBottom: 5,
+  },
+  companionInput: {
+    width: '100%',
+    height: 46,
+    backgroundColor: '#F9FAFB',
+    borderWidth: 1,
+    borderColor: '#D1D5DB',
+    borderRadius: 10,
+    paddingHorizontal: 12,
+    fontSize: 14,
+    color: '#111827',
+  },
+  confirmCompanionsButton: {
+    width: '100%',
+    backgroundColor: colors.primary,
+    borderRadius: 12,
+    paddingVertical: 13,
+    alignItems: 'center',
+    justifyContent: 'center',
+    marginTop: 6,
+  },
+  confirmCompanionsButtonText: {
+    color: '#FFFFFF',
+    fontSize: 14.5,
+    fontWeight: '700',
   },
 });

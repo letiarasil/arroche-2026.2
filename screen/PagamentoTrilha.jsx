@@ -39,6 +39,7 @@ export default function PagamentoTrilha({ navigation, route }) {
     () => routeParams.event || routeParams.item || { id: routeParams.eventId, title: 'Trilha', price: 10.0 }
   );
   const ticketCount = Math.max(1, Number(routeParams.ticketCount ?? 1) || 1);
+  const companions = Array.isArray(routeParams.companions) ? routeParams.companions : [];
 
   useEffect(() => {
     if (!routeParams.event && routeParams.eventId) {
@@ -100,6 +101,7 @@ export default function PagamentoTrilha({ navigation, route }) {
           email: currentUserEmail,
           avatar: currentUserAvatar,
           ticketCount,
+          companions,
           paymentMethod,
           totalPrice: rawTotal,
           status: 'confirmada',
@@ -118,12 +120,12 @@ export default function PagamentoTrilha({ navigation, route }) {
       }
 
       setEvent(updatedEvent);
-      subscribeToTrail(updatedEvent, { ticketCount });
+      subscribeToTrail(updatedEvent, { ticketCount, companions });
       setShowSuccessModal(true);
     } catch (err) {
       console.warn('Aviso durante finalização da inscrição:', err?.message || err);
       setEvent(updatedEvent);
-      subscribeToTrail(updatedEvent, { ticketCount });
+      subscribeToTrail(updatedEvent, { ticketCount, companions });
       setShowSuccessModal(true);
     } finally {
       setIsProcessing(false);

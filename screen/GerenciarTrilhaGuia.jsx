@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useCallback, useRef } from 'react';
+import React, { useState, useEffect, useCallback, useRef, useMemo } from 'react';
 import {
   View,
   Text,
@@ -114,9 +114,24 @@ export default function GerenciarTrilhaGuia({ navigation, route }) {
     setSubscriptions((prev) =>
       prev.map((p, idx) => {
         const itemId = String(p?.id || p?.localId || `sub_${idx}`);
-        return itemId === targetId
-          ? { ...p, id: itemId, present: nextPresent, _localAttendanceAt: Date.now() }
-          : p;
+        if (itemId === targetId) {
+          return { ...p, id: itemId, present: nextPresent, _localAttendanceAt: Date.now() };
+        }
+        if (Array.isArray(p.companions)) {
+          const compMatch = p.companions.some(
+            (c, cIdx) => String(c?.id) === targetId || `${itemId}_comp_${cIdx}` === targetId
+          );
+          if (compMatch) {
+            const updatedComps = p.companions.map((c, cIdx) => {
+              if (String(c?.id) === targetId || `${itemId}_comp_${cIdx}` === targetId) {
+                return { ...c, present: nextPresent };
+              }
+              return c;
+            });
+            return { ...p, companions: updatedComps, _localAttendanceAt: Date.now() };
+          }
+        }
+        return p;
       })
     );
 
@@ -206,6 +221,60 @@ export default function GerenciarTrilhaGuia({ navigation, route }) {
     });
   };
 
+  const displayedParticipants = useMemo(() => {
+    const list = [];
+    const validSubs = (subscriptions || []).filter(
+      (item) => item && item.status !== 'cancelada' && (item.name || item.userId || item.email)
+    );
+
+    validSubs.forEach((sub, sIdx) => {
+      const safeSubId = String(sub?.id || sub?.localId || `sub_${sIdx}`);
+      const spots = parseInt(sub.ticketCount, 10) || 1;
+
+      // 1. Participante responsável / titular
+      list.push({
+        id: safeSubId,
+        subscriptionId: safeSubId,
+        name: sub.name || 'Aventureiro',
+        email: sub.email || 'Email não informado',
+        avatar: sub.avatar || null,
+        isCompanion: false,
+        ticketCount: spots,
+        present: Boolean(sub.present),
+      });
+
+      // 2. Acompanhantes identificados vinculados à reserva
+      const companions = Array.isArray(sub.companions) ? sub.companions : [];
+      if (spots > 1) {
+        for (let i = 0; i < spots - 1; i++) {
+          const compData = companions[i];
+          const compName =
+            typeof compData === 'string'
+              ? compData.trim()
+              : (compData?.name || '').trim() || `Acompanhante ${i + 1}`;
+          const compId =
+            typeof compData === 'object' && compData?.id
+              ? String(compData.id)
+              : `${safeSubId}_comp_${i}`;
+          const compPresent =
+            typeof compData === 'object' ? Boolean(compData.present) : false;
+
+          list.push({
+            id: compId,
+            subscriptionId: safeSubId,
+            name: compName,
+            isCompanion: true,
+            companionIndex: i + 1,
+            responsibleName: sub.name || 'Responsável',
+            present: compPresent,
+          });
+        }
+      }
+    });
+
+    return list;
+  }, [subscriptions]);
+
   if (loading || !trail) {
     return (
       <View style={styles.loadingContainer}>
@@ -214,19 +283,6 @@ export default function GerenciarTrilhaGuia({ navigation, route }) {
       </View>
     );
   }
-
-  const uniqueSubscriptions = Array.from(
-    new Map(
-      (subscriptions || [])
-        .filter((item) => item && item.status !== 'cancelada' && (item.name || item.userId || item.email))
-        .map((item, idx) => {
-          const hikerId = item?.userId || item?.uid || item?.hikerId;
-          const safeId = String(item?.id || item?.localId || `sub_${idx}`);
-          const uniqueKey = hikerId ? `user_${String(hikerId).trim()}` : `sub_${safeId}`;
-          return [uniqueKey, { ...item, id: safeId }];
-        })
-    ).values()
-  );
 
   const coverSource = resolveTrailImage(
     trail.imageUrl ||
@@ -237,12 +293,11 @@ export default function GerenciarTrilhaGuia({ navigation, route }) {
   );
   const guideDisplayName = trail.guideName || guideProfile?.name || userProfile?.name || 'João Lucas';
   const totalCapacity = trail.capacity || trail.totalSpots || 12;
-  const totalBookedSpots = uniqueSubscriptions.reduce(
-    (sum, s) => sum + (parseInt(s.ticketCount, 10) || 1),
-    0
-  );
-  const filledCount = uniqueSubscriptions.length > 0 ? totalBookedSpots : (trail.filledSpots || 0);
-  const presentCount = uniqueSubscriptions.filter((s) => Boolean(s.present)).length;
+  const totalBookedSpots = (subscriptions || [])
+    .filter((item) => item && item.status !== 'cancelada')
+    .reduce((sum, s) => sum + (parseInt(s.ticketCount, 10) || 1), 0);
+  const filledCount = displayedParticipants.length > 0 ? totalBookedSpots : (trail.filledSpots || 0);
+  const presentCount = displayedParticipants.filter((s) => Boolean(s.present)).length;
 
   return (
     <View style={styles.screenContainer}>
@@ -422,7 +477,7 @@ export default function GerenciarTrilhaGuia({ navigation, route }) {
                     <Text style={styles.metricLabel}>Vagas Ocupadas</Text>
                   </View>
                   <View style={styles.metricCard}>
-                    <Text style={styles.metricNumber}>{uniqueSubscriptions.length}</Text>
+                    <Text style={styles.metricNumber}>{displayedParticipants.length}</Text>
                     <Text style={styles.metricLabel}>Inscritos</Text>
                   </View>
                   <View style={styles.metricCard}>
@@ -438,7 +493,7 @@ export default function GerenciarTrilhaGuia({ navigation, route }) {
                     <ActivityIndicator size="small" color={colors.primary} />
                     <Text style={styles.loadingText}>Sincronizando participantes...</Text>
                   </View>
-                ) : uniqueSubscriptions.length === 0 ? (
+                ) : displayedParticipants.length === 0 ? (
                   <View style={styles.emptySubscriptionsContainer}>
                     <Feather name="users" size={38} color="#9CA3AF" />
                     <Text style={styles.emptySubsTitle}>Nenhum participante inscrito</Text>
@@ -447,15 +502,23 @@ export default function GerenciarTrilhaGuia({ navigation, route }) {
                     </Text>
                   </View>
                 ) : (
-                  uniqueSubscriptions.map((participant, index) => {
-                    const safeId = String(participant?.id || participant?.localId || `sub_${index}`);
+                  displayedParticipants.map((participant, index) => {
+                    const participantId = String(participant.id || `part_${index}`);
                     const isPresent = Boolean(participant.present);
+                    const isCompanion = Boolean(participant.isCompanion);
                     const spots = participant.ticketCount || 1;
 
                     return (
-                      <View key={`${safeId}_${index}`} style={styles.participantCard}>
-                        <View style={styles.participantAvatarWrapper}>
-                          {participant.avatar ? (
+                      <View key={`${participantId}_${index}`} style={styles.participantCard}>
+                        <View
+                          style={[
+                            styles.participantAvatarWrapper,
+                            isCompanion && styles.companionAvatarWrapper,
+                          ]}
+                        >
+                          {isCompanion ? (
+                            <Feather name="user-check" size={18} color="#15803D" />
+                          ) : participant.avatar ? (
                             <Image
                               source={{ uri: participant.avatar }}
                               style={styles.participantAvatarImg}
@@ -466,17 +529,25 @@ export default function GerenciarTrilhaGuia({ navigation, route }) {
                         </View>
 
                         <View style={styles.participantInfo}>
-                          <Text style={styles.participantName}>{participant.name || 'Aventureiro'}</Text>
+                          <Text style={styles.participantName}>{participant.name}</Text>
                           <Text style={styles.participantEmail} numberOfLines={1}>
-                            {participant.email || 'Email não informado'}
+                            {isCompanion
+                              ? `Acompanhante de ${participant.responsibleName}`
+                              : participant.email || 'Email não informado'}
                           </Text>
                           <View style={styles.participantBadgesRow}>
-                            <View style={styles.spotsBadge}>
-                              <Feather name="tag" size={10} color="#2E7D32" style={{ marginRight: 3 }} />
-                              <Text style={styles.spotsBadgeText}>
-                                {spots} vaga{spots > 1 ? 's' : ''}
-                              </Text>
-                            </View>
+                            {isCompanion ? (
+                              <View style={styles.companionBadge}>
+                                <Text style={styles.companionBadgeText}>Acompanhante</Text>
+                              </View>
+                            ) : (
+                              <View style={styles.spotsBadge}>
+                                <Feather name="tag" size={10} color="#2E7D32" style={{ marginRight: 3 }} />
+                                <Text style={styles.spotsBadgeText}>
+                                  Responsável ({spots} vaga{spots > 1 ? 's' : ''})
+                                </Text>
+                              </View>
+                            )}
                             <View style={styles.statusConfirmadoBadge}>
                               <Text style={styles.statusConfirmadoText}>Confirmada</Text>
                             </View>
@@ -489,7 +560,7 @@ export default function GerenciarTrilhaGuia({ navigation, route }) {
                             isPresent && styles.attendanceBtnPresent,
                           ]}
                           activeOpacity={0.75}
-                          onPress={() => handleToggleAttendance(safeId, isPresent)}
+                          onPress={() => handleToggleAttendance(participantId, isPresent)}
                         >
                           <Feather
                             name={isPresent ? 'check-circle' : 'circle'}
@@ -842,6 +913,11 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
     marginRight: 12,
   },
+  companionAvatarWrapper: {
+    backgroundColor: '#DCFCE7',
+    borderWidth: 1,
+    borderColor: '#BBF7D0',
+  },
   participantAvatarImg: {
     width: '100%',
     height: '100%',
@@ -877,6 +953,19 @@ const styles = StyleSheet.create({
     fontSize: 11,
     color: '#374151',
     fontWeight: '600',
+  },
+  companionBadge: {
+    backgroundColor: '#FEF3C7',
+    paddingHorizontal: 6,
+    paddingVertical: 2,
+    borderRadius: 6,
+    borderWidth: 1,
+    borderColor: '#FDE68A',
+  },
+  companionBadgeText: {
+    fontSize: 10.5,
+    color: '#92400E',
+    fontWeight: '700',
   },
   statusConfirmadoBadge: {
     backgroundColor: '#DCFCE7',

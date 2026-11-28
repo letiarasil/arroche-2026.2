@@ -21,6 +21,7 @@ import { useAuth } from '../contexts/AuthContext';
 import { updateGuideTrail, getTrailById } from '../services/trailService';
 import { uploadImageToCloudinary } from '../services/cloudinaryService';
 import { resolveTrailImage } from '../services/trailImages';
+import { formatAndValidateDateInput, formatAndValidateTimeInput, isValidDateString, isValidTimeString } from '../utils/dateValidation';
 import MenuGuia from '../components/MenuGuia';
 
 function isLocalUri(value) {
@@ -111,6 +112,12 @@ export default function EditarEventoGuia({ navigation, route }) {
         if (rawImg) {
           setCoverImageUri(typeof rawImg === 'string' ? rawImg : rawImg?.uri);
         }
+        if (initialItem.date) {
+          setDate(formatAndValidateDateInput(initialItem.date));
+        }
+        if (initialItem.departureTime) {
+          setDepartureTime(formatAndValidateTimeInput(initialItem.departureTime));
+        }
         return;
       }
 
@@ -125,8 +132,8 @@ export default function EditarEventoGuia({ navigation, route }) {
             setDescription(fetched.description || '');
             setDifficulty(fetched.difficulty || 'Fácil');
             setDepartureLocation(fetched.departureLocation || '');
-            setDate(fetched.date || '');
-            setDepartureTime(fetched.departureTime || '');
+            setDate(formatAndValidateDateInput(fetched.date || ''));
+            setDepartureTime(formatAndValidateTimeInput(fetched.departureTime || ''));
             setDistanceKm(fetched.distance ? String(fetched.distance).replace('km', '').trim() : '');
             setDuration(fetched.duration || '');
             setCapacity(String(fetched.capacity || fetched.totalSpots || '12'));
@@ -173,49 +180,11 @@ export default function EditarEventoGuia({ navigation, route }) {
   };
 
   const handleDateManualChange = (text) => {
-    const digits = text.replace(/\D/g, '').slice(0, 8);
-    let day = digits.slice(0, 2);
-    let month = digits.slice(2, 4);
-    const year = digits.slice(4, 8);
-
-    if (day.length === 2) {
-      const dayNum = parseInt(day, 10);
-      if (dayNum > 31) day = '31';
-      if (dayNum === 0) day = '01';
-    }
-
-    if (month.length === 2) {
-      const monthNum = parseInt(month, 10);
-      if (monthNum > 12) month = '12';
-      if (monthNum === 0) month = '01';
-    }
-
-    let formatted = day;
-    if (month.length > 0) formatted += `/${month}`;
-    if (year.length > 0) formatted += `/${year}`;
-
-    setDate(formatted);
+    setDate(formatAndValidateDateInput(text));
   };
 
   const handleTimeManualChange = (text) => {
-    const digits = text.replace(/\D/g, '').slice(0, 4);
-    let hours = digits.slice(0, 2);
-    let mins = digits.slice(2, 4);
-
-    if (hours.length === 2) {
-      const hNum = parseInt(hours, 10);
-      if (hNum > 23) hours = '23';
-    }
-
-    if (mins.length === 2) {
-      const mNum = parseInt(mins, 10);
-      if (mNum > 59) mins = '59';
-    }
-
-    let formatted = hours;
-    if (mins.length > 0) formatted += `:${mins}`;
-
-    setDepartureTime(formatted);
+    setDepartureTime(formatAndValidateTimeInput(text));
   };
 
   const handleSalvarEdicao = async () => {
@@ -224,47 +193,13 @@ export default function EditarEventoGuia({ navigation, route }) {
       return;
     }
 
-    const partsDate = date.trim().split('/');
-    if (partsDate.length !== 3) {
-      Alert.alert('Data Inválida', 'Informe uma data válida no formato dia/mês/ano (ex: 27/10/2026).');
-      return;
-    }
-    const dayVal = parseInt(partsDate[0], 10);
-    const monthVal = parseInt(partsDate[1], 10);
-    const yearVal = parseInt(partsDate[2], 10);
-    const daysInMonth = new Date(yearVal, monthVal, 0).getDate();
-
-    if (
-      isNaN(dayVal) ||
-      isNaN(monthVal) ||
-      isNaN(yearVal) ||
-      monthVal < 1 ||
-      monthVal > 12 ||
-      dayVal < 1 ||
-      dayVal > daysInMonth ||
-      yearVal < 2024 ||
-      yearVal > 2035
-    ) {
-      Alert.alert('Data Inválida', 'Por favor, informe uma data válida no formato dia/mês/ano.');
+    if (!isValidDateString(date)) {
+      Alert.alert('Data Inválida', 'Por favor, informe uma data válida no formato dia/mês/ano (ex: 27/10/2026).');
       return;
     }
 
-    const partsTime = departureTime.trim().split(':');
-    if (partsTime.length !== 2) {
-      Alert.alert('Horário Inválido', 'Informe o horário de saída no formato HH:MM (ex: 07:30).');
-      return;
-    }
-    const hourVal = parseInt(partsTime[0], 10);
-    const minuteVal = parseInt(partsTime[1], 10);
-    if (
-      isNaN(hourVal) ||
-      isNaN(minuteVal) ||
-      hourVal < 0 ||
-      hourVal > 23 ||
-      minuteVal < 0 ||
-      minuteVal > 59
-    ) {
-      Alert.alert('Horário Inválido', 'Informe um horário válido entre 00:00 e 23:59.');
+    if (!isValidTimeString(departureTime)) {
+      Alert.alert('Horário Inválido', 'Informe um horário válido entre 00:00 e 23:59 (ex: 07:30).');
       return;
     }
 

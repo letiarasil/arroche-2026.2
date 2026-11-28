@@ -2,6 +2,7 @@ import React from 'react';
 import { View, Text, Image, TouchableOpacity, StyleSheet } from 'react-native';
 import { FontAwesome } from '@expo/vector-icons';
 import { colors } from '../constants/colors';
+import { resolveTrailImage } from '../services/trailImages';
 
 function getCardRemainingSpots(item) {
   if (!item) return null;
@@ -19,10 +20,9 @@ function getCardRemainingSpots(item) {
 }
 
 export default function TrailCard({ item, isSaved, fullWidth = false, onToggleSave, onPressVerMais }) {
-  const imageSource =
-    typeof item.image === 'string'
-      ? { uri: item.image }
-      : item.image || { uri: 'https://via.placeholder.com/400x200' };
+  const imageSource = resolveTrailImage(
+    item.imageUrl || item.image || item.imageKey || item.coverImageKey || item.coverImage
+  );
 
   const spotsLeft = getCardRemainingSpots(item);
 

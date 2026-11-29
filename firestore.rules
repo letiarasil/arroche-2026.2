@@ -262,7 +262,7 @@ service cloud.firestore {
                        areImmutableFieldsUnchanged(['createdAt']);
 
       // Prevent accidental profile deletion
-      allow delete: if false;
+      allow delete: if isOwner(userId);
     }
 
     // 2. Guides Collection
@@ -273,7 +273,7 @@ service cloud.firestore {
       // Only the verified guide can create or update their own profile
       allow create, update: if isOwner(userId) && isValidGuide(request.resource.data);
 
-      allow delete: if false;
+      allow delete: if isOwner(userId);
     }
 
     // 3. Trails Collection and Subcollections

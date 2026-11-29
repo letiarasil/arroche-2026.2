@@ -2,7 +2,7 @@ const CLOUDINARY_CLOUD_NAME = 'nc6ny1z7';
 const CLOUDINARY_UPLOAD_PRESET = 'arroche';
 
 /**
- * Envia uma imagem local (file:// ou content://) para o Cloudinary
+ * Envia uma imagem local (file://, content://, ph://, blob:, data:) para o Cloudinary
  * e retorna a URL segura pública (https://).
  * Lança erro se falhar, impedindo salvar caminhos locais no Firestore.
  */
@@ -52,7 +52,7 @@ function uriToDataUrl(localUri) {
 }
 
 /**
- * Envia uma imagem local (file:// ou content://) para o Cloudinary em base64
+ * Envia uma imagem local para o Cloudinary em base64
  * e retorna a URL segura pública (https://).
  */
 export async function uploadImageToCloudinary(localUri, folder = 'arroche/trails') {
@@ -69,8 +69,16 @@ export async function uploadImageToCloudinary(localUri, folder = 'arroche/trails
     return localUri;
   }
 
+  const isUploadableUri =
+    localUri.startsWith('file://') ||
+    localUri.startsWith('content://') ||
+    localUri.startsWith('ph://') ||
+    localUri.startsWith('assets-library://') ||
+    localUri.startsWith('blob:') ||
+    localUri.startsWith('data:');
+
   // Já é uma chave pré-cadastrada (ex.: "cabeca-bruxa")
-  if (!localUri.startsWith('file://') && !localUri.startsWith('content://')) {
+  if (!isUploadableUri) {
     return localUri;
   }
 
@@ -80,7 +88,7 @@ export async function uploadImageToCloudinary(localUri, folder = 'arroche/trails
     );
   }
 
-  const dataUrl = await uriToDataUrl(localUri);
+  const dataUrl = localUri.startsWith('data:') ? localUri : await uriToDataUrl(localUri);
 
   const endpoint = `https://api.cloudinary.com/v1_1/${CLOUDINARY_CLOUD_NAME}/image/upload`;
   const payload = {

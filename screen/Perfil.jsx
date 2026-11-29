@@ -1,4 +1,4 @@
-import React from 'react';
+import React, { useState } from 'react';
 import {
   View,
   Text,
@@ -8,6 +8,9 @@ import {
   StatusBar,
   Platform,
   Alert,
+  Modal,
+  TextInput,
+  ActivityIndicator,
 } from 'react-native';
 import { Feather, MaterialCommunityIcons } from '@expo/vector-icons';
 import { colors } from '../constants/colors';
@@ -16,7 +19,7 @@ import Menu from '../components/Menu';
 import MenuGuia from '../components/MenuGuia';
 
 export default function Perfil({ navigation }) {
-  const { logout, user, userProfile, guideProfile, isGuide } = useAuth();
+  const { logout, user, userProfile, guideProfile, isGuide, deleteAccount, reauthenticateAndDeleteAccount } = useAuth();
 
   const displayName =
     guideProfile?.name ||
@@ -27,6 +30,23 @@ export default function Perfil({ navigation }) {
   const userEmail = user?.email || userProfile?.email || 'email@exemplo.com';
   const roleLabel = isGuide ? 'Guia Profissional' : 'Trilheiro';
 
+  // Estados de logout e exclusão de conta
+  const [showLogoutModal, setShowLogoutModal] = useState(false);
+  const [isLoggingOut, setIsLoggingOut] = useState(false);
+  const [showDeleteConfirmModal, setShowDeleteConfirmModal] = useState(false);
+  const [showDeleteModal, setShowDeleteModal] = useState(false);
+  const [deletePassword, setDeletePassword] = useState('');
+  const [isDeleting, setIsDeleting] = useState(false);
+  const [deleteError, setDeleteError] = useState('');
+
+  const showErrorFeedback = (title, message) => {
+    if (Platform.OS === 'web' && typeof window !== 'undefined' && typeof window.alert === 'function') {
+      window.alert(`${title}\n\n${message}`);
+      return;
+    }
+    Alert.alert(title, message);
+  };
+
   const handleBack = () => {
     if (navigation?.canGoBack()) {
       navigation.goBack();
@@ -36,14 +56,90 @@ export default function Perfil({ navigation }) {
   };
 
   const handleLogout = () => {
-    Alert.alert(
-      'Sair da Conta',
-      'Tem certeza que deseja encerrar sua sessão?',
-      [
-        { text: 'Cancelar', style: 'cancel' },
-        { text: 'Sair', style: 'destructive', onPress: logout },
-      ]
-    );
+    setShowLogoutModal(true);
+  };
+
+  const handleConfirmLogout = async () => {
+    setIsLoggingOut(true);
+    try {
+      await logout();
+      setShowLogoutModal(false);
+    } catch (err) {
+      showErrorFeedback('Erro ao sair', err?.message || 'Não foi possível encerrar sua sessão.');
+    } finally {
+      setIsLoggingOut(false);
+    }
+  };
+
+  const handleDeleteAccount = () => {
+    setShowDeleteConfirmModal(true);
+  };
+
+  const handleConfirmInitialDelete = async () => {
+    setShowDeleteConfirmModal(false);
+    setIsDeleting(true);
+    try {
+      const result = await deleteAccount();
+      if (result?.requiresReauth) {
+        // Firebase exige reautenticação — abre o modal de senha
+        setDeletePassword('');
+        setDeleteError('');
+        setShowDeleteModal(true);
+      }
+      // Se result?.success for true, resetLocalSession() já atualizou isLoggedIn = false
+      // e o RootStack redireciona automaticamente para a tela Login.
+    } catch (err) {
+      const code = err?.code || '';
+      if (code === 'auth/requires-recent-login') {
+        setDeletePassword('');
+        setDeleteError('');
+        setShowDeleteModal(true);
+      } else {
+        showErrorFeedback(
+          'Erro ao excluir conta',
+          err?.message || 'Não foi possível excluir a conta. Tente novamente mais tarde.'
+        );
+      }
+    } finally {
+      setIsDeleting(false);
+    }
+  };
+
+  const handleConfirmDeleteWithPassword = async () => {
+    if (!deletePassword.trim()) {
+      setDeleteError('Informe sua senha para confirmar a exclusão.');
+      return;
+    }
+
+    setIsDeleting(true);
+    setDeleteError('');
+
+    try {
+      await reauthenticateAndDeleteAccount(deletePassword);
+      setShowDeleteModal(false);
+      // resetLocalSession() já encerrou a sessão e o RootStack exibe Login automaticamente.
+    } catch (err) {
+      const code = err?.code || '';
+      if (code === 'auth/wrong-password' || code === 'auth/invalid-credential') {
+        setDeleteError('Senha incorreta. Verifique e tente novamente.');
+      } else if (code === 'auth/too-many-requests') {
+        setDeleteError('Muitas tentativas. Aguarde alguns minutos antes de tentar novamente.');
+      } else if (code === 'auth/missing-password') {
+        setDeleteError('Informe sua senha atual para confirmar a exclusão.');
+      } else if (code === 'auth/network-request-failed') {
+        setDeleteError('Erro de conexão. Verifique sua internet e tente novamente.');
+      } else {
+        setDeleteError(err?.message || 'Não foi possível confirmar a exclusão. Tente novamente.');
+      }
+    } finally {
+      setIsDeleting(false);
+    }
+  };
+
+  const handleCancelDeleteModal = () => {
+    setShowDeleteModal(false);
+    setDeletePassword('');
+    setDeleteError('');
   };
 
   return (
@@ -68,7 +164,7 @@ export default function Perfil({ navigation }) {
         contentContainerStyle={styles.scrollContent}
         showsVerticalScrollIndicator={false}
       >
-        {/* Resumo do Perfil (mantido da HEAD) */}
+        {/* Resumo do Perfil */}
         <View style={styles.profileHeaderCard}>
           <View style={styles.avatarContainer}>
             <Feather name="user" size={36} color={colors.primary} />
@@ -104,7 +200,7 @@ export default function Perfil({ navigation }) {
           )}
         </View>
 
-        {/* Lista de Opções de Configurações (feature/julia) */}
+        {/* Lista de Opções de Configurações */}
         <View style={styles.menuList}>
           {/* Opção 1: Dados pessoais */}
           <TouchableOpacity
@@ -189,6 +285,7 @@ export default function Perfil({ navigation }) {
           style={styles.logoutButton}
           activeOpacity={0.7}
           onPress={handleLogout}
+          disabled={isLoggingOut || isDeleting}
         >
           <Feather
             name="log-out"
@@ -198,9 +295,177 @@ export default function Perfil({ navigation }) {
           />
           <Text style={styles.logoutText}>Sair</Text>
         </TouchableOpacity>
+
+        {/* Botão Excluir Conta */}
+        <TouchableOpacity
+          style={styles.deleteAccountButton}
+          activeOpacity={0.7}
+          onPress={handleDeleteAccount}
+          disabled={isDeleting || isLoggingOut}
+        >
+          {isDeleting ? (
+            <ActivityIndicator size="small" color="#EF4444" />
+          ) : (
+            <>
+              <Feather
+                name="trash-2"
+                size={18}
+                color="#EF4444"
+                style={styles.logoutIcon}
+              />
+              <Text style={styles.deleteAccountText}>Excluir conta</Text>
+            </>
+          )}
+        </TouchableOpacity>
       </ScrollView>
 
-      {/* Menu Inferior correspondente ao perfil (mantido da HEAD) */}
+      {/* Modal de Confirmação de Logout */}
+      <Modal
+        visible={showLogoutModal}
+        transparent
+        animationType="fade"
+        onRequestClose={() => !isLoggingOut && setShowLogoutModal(false)}
+      >
+        <View style={styles.modalOverlay}>
+          <View style={styles.modalCard}>
+            <View style={styles.modalIconRow}>
+              <Feather name="log-out" size={28} color="#EF4444" />
+            </View>
+            <Text style={styles.modalTitle}>Sair da Conta</Text>
+            <Text style={styles.modalDescription}>
+              Tem certeza que deseja encerrar sua sessão?
+            </Text>
+
+            <View style={styles.modalButtonRow}>
+              <TouchableOpacity
+                style={styles.modalCancelButton}
+                onPress={() => setShowLogoutModal(false)}
+                activeOpacity={0.8}
+                disabled={isLoggingOut}
+              >
+                <Text style={styles.modalCancelText}>Cancelar</Text>
+              </TouchableOpacity>
+
+              <TouchableOpacity
+                style={[styles.modalDeleteButton, isLoggingOut && styles.modalDeleteButtonDisabled]}
+                onPress={handleConfirmLogout}
+                activeOpacity={0.8}
+                disabled={isLoggingOut}
+              >
+                {isLoggingOut ? (
+                  <ActivityIndicator size="small" color="#FFFFFF" />
+                ) : (
+                  <Text style={styles.modalDeleteText}>Sair</Text>
+                )}
+              </TouchableOpacity>
+            </View>
+          </View>
+        </View>
+      </Modal>
+
+      {/* Modal de Confirmação Inicial de Exclusão */}
+      <Modal
+        visible={showDeleteConfirmModal}
+        transparent
+        animationType="fade"
+        onRequestClose={() => setShowDeleteConfirmModal(false)}
+      >
+        <View style={styles.modalOverlay}>
+          <View style={styles.modalCard}>
+            <View style={styles.modalIconRow}>
+              <Feather name="alert-triangle" size={28} color="#EF4444" />
+            </View>
+            <Text style={styles.modalTitle}>Excluir Conta</Text>
+            <Text style={styles.modalDescription}>
+              Tem certeza que deseja excluir sua conta permanentemente? Todos os seus dados serão removidos e essa ação não pode ser desfeita.
+            </Text>
+
+            <View style={styles.modalButtonRow}>
+              <TouchableOpacity
+                style={styles.modalCancelButton}
+                onPress={() => setShowDeleteConfirmModal(false)}
+                activeOpacity={0.8}
+              >
+                <Text style={styles.modalCancelText}>Cancelar</Text>
+              </TouchableOpacity>
+
+              <TouchableOpacity
+                style={styles.modalDeleteButton}
+                onPress={handleConfirmInitialDelete}
+                activeOpacity={0.8}
+              >
+                <Text style={styles.modalDeleteText}>Excluir</Text>
+              </TouchableOpacity>
+            </View>
+          </View>
+        </View>
+      </Modal>
+
+      {/* Modal de Reautenticação para Exclusão de Conta */}
+      <Modal
+        visible={showDeleteModal}
+        transparent
+        animationType="fade"
+        onRequestClose={handleCancelDeleteModal}
+      >
+        <View style={styles.modalOverlay}>
+          <View style={styles.modalCard}>
+            <View style={styles.modalIconRow}>
+              <Feather name="alert-triangle" size={28} color="#EF4444" />
+            </View>
+            <Text style={styles.modalTitle}>Confirmar exclusão</Text>
+            <Text style={styles.modalDescription}>
+              Para excluir sua conta permanentemente, confirme sua senha atual.
+              {'\n\n'}Esta ação é irreversível. Todos os seus dados, trilhas e histórico serão removidos.
+            </Text>
+
+            <TextInput
+              style={[styles.modalInput, deleteError ? styles.modalInputError : null]}
+              placeholder="Senha atual"
+              placeholderTextColor="#9CA3AF"
+              secureTextEntry
+              value={deletePassword}
+              onChangeText={(text) => {
+                setDeletePassword(text);
+                if (deleteError) setDeleteError('');
+              }}
+              autoFocus
+              returnKeyType="done"
+              onSubmitEditing={handleConfirmDeleteWithPassword}
+            />
+
+            {deleteError ? (
+              <Text style={styles.modalErrorText}>{deleteError}</Text>
+            ) : null}
+
+            <View style={styles.modalButtonRow}>
+              <TouchableOpacity
+                style={styles.modalCancelButton}
+                onPress={handleCancelDeleteModal}
+                activeOpacity={0.8}
+                disabled={isDeleting}
+              >
+                <Text style={styles.modalCancelText}>Cancelar</Text>
+              </TouchableOpacity>
+
+              <TouchableOpacity
+                style={[styles.modalDeleteButton, isDeleting && styles.modalDeleteButtonDisabled]}
+                onPress={handleConfirmDeleteWithPassword}
+                activeOpacity={0.8}
+                disabled={isDeleting}
+              >
+                {isDeleting ? (
+                  <ActivityIndicator size="small" color="#FFFFFF" />
+                ) : (
+                  <Text style={styles.modalDeleteText}>Excluir permanentemente</Text>
+                )}
+              </TouchableOpacity>
+            </View>
+          </View>
+        </View>
+      </Modal>
+
+      {/* Menu Inferior correspondente ao perfil */}
       {isGuide ? (
         <MenuGuia activeTab="Perfil" navigation={navigation} />
       ) : (
@@ -371,5 +636,122 @@ const styles = StyleSheet.create({
     fontSize: 15,
     fontWeight: '700',
     color: '#EF4444',
+  },
+  deleteAccountButton: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    backgroundColor: '#FFFFFF',
+    marginTop: 10,
+    marginHorizontal: 20,
+    paddingVertical: 14,
+    borderRadius: 12,
+    borderWidth: 1,
+    borderColor: '#FEE2E2',
+    shadowColor: '#000',
+    shadowOffset: { width: 0, height: 1 },
+    shadowOpacity: 0.03,
+    shadowRadius: 2,
+    elevation: 1,
+  },
+  deleteAccountText: {
+    fontSize: 15,
+    fontWeight: '700',
+    color: '#EF4444',
+  },
+  modalOverlay: {
+    flex: 1,
+    backgroundColor: 'rgba(0, 0, 0, 0.55)',
+    justifyContent: 'center',
+    alignItems: 'center',
+    paddingHorizontal: 24,
+  },
+  modalCard: {
+    backgroundColor: '#FFFFFF',
+    borderRadius: 16,
+    paddingHorizontal: 24,
+    paddingVertical: 28,
+    width: '100%',
+    maxWidth: 400,
+    shadowColor: '#000',
+    shadowOffset: { width: 0, height: 4 },
+    shadowOpacity: 0.15,
+    shadowRadius: 12,
+    elevation: 8,
+  },
+  modalIconRow: {
+    alignItems: 'center',
+    marginBottom: 12,
+  },
+  modalTitle: {
+    fontSize: 18,
+    fontWeight: '700',
+    color: '#111827',
+    textAlign: 'center',
+    marginBottom: 10,
+  },
+  modalDescription: {
+    fontSize: 13.5,
+    color: '#6B7280',
+    textAlign: 'center',
+    lineHeight: 20,
+    marginBottom: 20,
+  },
+  modalInput: {
+    backgroundColor: '#F9FAFB',
+    borderWidth: 1,
+    borderColor: '#E5E7EB',
+    borderRadius: 10,
+    paddingHorizontal: 14,
+    height: 48,
+    fontSize: 14,
+    color: '#111827',
+    marginBottom: 6,
+  },
+  modalInputError: {
+    borderColor: '#EF4444',
+  },
+  modalErrorText: {
+    fontSize: 12.5,
+    color: '#EF4444',
+    marginBottom: 14,
+    marginLeft: 2,
+  },
+  modalButtonRow: {
+    flexDirection: 'row',
+    gap: 10,
+    marginTop: 10,
+  },
+  modalCancelButton: {
+    flex: 1,
+    paddingVertical: 13,
+    borderRadius: 10,
+    borderWidth: 1,
+    borderColor: '#E5E7EB',
+    alignItems: 'center',
+    justifyContent: 'center',
+    backgroundColor: '#FFFFFF',
+  },
+  modalCancelText: {
+    fontSize: 14,
+    fontWeight: '600',
+    color: '#374151',
+  },
+  modalDeleteButton: {
+    flex: 1,
+    paddingVertical: 13,
+    borderRadius: 10,
+    backgroundColor: '#EF4444',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  modalDeleteButtonDisabled: {
+    opacity: 0.65,
+  },
+  modalDeleteText: {
+    fontSize: 13.5,
+    fontWeight: '700',
+    color: '#FFFFFF',
+    textAlign: 'center',
   },
 });

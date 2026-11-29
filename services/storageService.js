@@ -1,4 +1,4 @@
-import { ref, uploadBytes, getDownloadURL } from 'firebase/storage';
+import { ref, uploadBytes, getDownloadURL, listAll, deleteObject } from 'firebase/storage';
 import { storage } from './firebase';
 
 const withTimeout = (promise, ms, label) => {
@@ -100,4 +100,64 @@ export async function uploadImageToStorage(localUri, destinationPath) {
       blob.close();
     }
   }
+}
+
+function isFirebaseStorageUrl(url) {
+  return (
+    typeof url === 'string' &&
+    (url.includes('firebasestorage.googleapis.com') ||
+      url.includes('firebasestorage.app') ||
+      url.startsWith('gs://'))
+  );
+}
+
+/**
+ * Remove recursivamente todos os arquivos de uma pasta no Firebase Storage (best-effort).
+ */
+export async function deleteStorageFolder(folderPath) {
+  if (!folderPath) return;
+
+  try {
+    const folderRef = ref(storage, folderPath);
+    const listResult = await listAll(folderRef);
+
+    await Promise.all([
+      ...listResult.items.map((itemRef) =>
+        deleteObject(itemRef).catch((err) => {
+          console.warn('Aviso ao excluir arquivo do Storage:', itemRef.fullPath, err?.code || err?.message);
+        })
+      ),
+      ...listResult.prefixes.map((subFolderRef) =>
+        deleteStorageFolder(subFolderRef.fullPath)
+      ),
+    ]);
+  } catch (error) {
+    if (error?.code !== 'storage/object-not-found') {
+      console.warn('Aviso ao listar/remover pasta no Storage:', folderPath, error?.code || error?.message);
+    }
+  }
+}
+
+/**
+ * Remove arquivos do usuário armazenados no Firebase Storage (pastas do usuário e URLs diretas).
+ */
+export async function deleteUserStorageFiles(uid, extraUrls = []) {
+  if (!uid) return;
+
+  const folders = [`users/${uid}`, `guides/${uid}`, `trails/${uid}`];
+  await Promise.all(folders.map((folder) => deleteStorageFolder(folder)));
+
+  const uniqueStorageUrls = Array.from(
+    new Set((extraUrls || []).filter(isFirebaseStorageUrl))
+  );
+
+  await Promise.all(
+    uniqueStorageUrls.map((url) =>
+      deleteObject(ref(storage, url)).catch((err) => {
+        if (err?.code !== 'storage/object-not-found') {
+          console.warn('Aviso ao remover URL do Firebase Storage:', url, err?.code || err?.message);
+        }
+      })
+    )
+  );
 }

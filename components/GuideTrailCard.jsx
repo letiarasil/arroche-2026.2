@@ -14,66 +14,66 @@ export default function GuideTrailCard({ item, onEdit, onPress }) {
   );
 
   return (
-    <TouchableOpacity
-      style={styles.card}
-      activeOpacity={0.88}
-      onPress={() => onPress?.(item)}
-    >
-      {/* Contêiner da Imagem */}
-      <View style={styles.imageContainer}>
-        <Image source={imageSource} style={styles.cardImage} resizeMode="cover" />
+    <View style={styles.card}>
+      <TouchableOpacity
+        activeOpacity={0.88}
+        onPress={() => onPress?.(item)}
+      >
+        {/* Contêiner da Imagem */}
+        <View style={styles.imageContainer}>
+          <Image source={imageSource} style={styles.cardImage} resizeMode="cover" />
 
-        {/* Ícone de marcador no canto superior direito */}
-        <View style={styles.bookmarkBadge}>
-          <FontAwesome name="bookmark-o" size={14} color="#FFFFFF" />
-        </View>
-      </View>
-
-      {/* Detalhes da Trilha */}
-      <View style={styles.cardDetails}>
-        {/* Metadados: Dificuldade e Avaliação */}
-        <View style={styles.metaRow}>
-          <Text style={styles.difficultyText}>{item.difficulty || 'Fácil'}</Text>
-
-          <View style={styles.ratingRow}>
-            <FontAwesome name="star" size={11} color="#111827" />
-            <Text style={styles.ratingText}>
-              {item.rating ? Number(item.rating).toFixed(1) : '4.5'}
-              <Text style={styles.reviewsText}>
-                {' '}({item.reviews || 90})
-              </Text>
-            </Text>
+          {/* Ícone de marcador no canto superior direito */}
+          <View style={styles.bookmarkBadge}>
+            <FontAwesome name="bookmark-o" size={14} color="#FFFFFF" />
           </View>
         </View>
 
-        {/* Título da Trilha */}
-        <Text style={styles.cardTitle} numberOfLines={1}>
-          {item.title || item.name}
-        </Text>
+        {/* Detalhes da Trilha */}
+        <View style={styles.cardDetailsHeader}>
+          {/* Metadados: Dificuldade e Avaliação */}
+          <View style={styles.metaRow}>
+            <Text style={styles.difficultyText}>{item.difficulty || 'Fácil'}</Text>
 
-        {/* Nome do Guia */}
-        <Text style={styles.guideName} numberOfLines={1}>
-          {item.guideName || item.author || 'Guia'}
-        </Text>
+            <View style={styles.ratingRow}>
+              <FontAwesome name="star" size={11} color="#111827" />
+              <Text style={styles.ratingText}>
+                {item.rating ? Number(item.rating).toFixed(1) : '4.5'}
+                <Text style={styles.reviewsText}>
+                  {' '}({item.reviews || 90})
+                </Text>
+              </Text>
+            </View>
+          </View>
 
-        {/* Tempo e Distância */}
-        <Text style={styles.timeDistance} numberOfLines={1}>
-          {item.time || item.duration || '1 hr'} - {item.distance || '2km'}
-        </Text>
+          {/* Título da Trilha */}
+          <Text style={styles.cardTitle} numberOfLines={1}>
+            {item.title || item.name}
+          </Text>
 
-        {/* Botão Editar */}
+          {/* Nome do Guia */}
+          <Text style={styles.guideName} numberOfLines={1}>
+            {item.guideName || item.author || 'Guia'}
+          </Text>
+
+          {/* Tempo e Distância */}
+          <Text style={styles.timeDistance} numberOfLines={1}>
+            {item.time || item.duration || '1 hr'} - {item.distance || '2km'}
+          </Text>
+        </View>
+      </TouchableOpacity>
+
+      {/* Botão Editar fora do TouchableOpacity principal para evitar conflito de toque */}
+      <View style={styles.cardFooter}>
         <TouchableOpacity
           style={styles.editButton}
           activeOpacity={0.75}
-          onPress={(e) => {
-            e.stopPropagation?.();
-            onEdit?.(item);
-          }}
+          onPress={() => onEdit?.(item)}
         >
           <Text style={styles.editText}>Editar</Text>
         </TouchableOpacity>
       </View>
-    </TouchableOpacity>
+    </View>
   );
 }
 
@@ -113,8 +113,13 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
     alignItems: 'center',
   },
-  cardDetails: {
-    padding: 10,
+  cardDetailsHeader: {
+    paddingHorizontal: 10,
+    paddingTop: 10,
+  },
+  cardFooter: {
+    paddingHorizontal: 10,
+    paddingBottom: 10,
   },
   metaRow: {
     flexDirection: 'row',

@@ -29,6 +29,8 @@ import {
   cancelTrailSubscription,
   getTrailSubscriptions,
 } from '../services/trailService';
+import { buildTrailPhotos } from '../services/trailImages';
+import PhotoViewerModal from '../components/PhotoViewerModal';
 
 function resolveInitialRemainingSpots(item) {
   if (!item) return 10;
@@ -81,7 +83,7 @@ export default function DetalhesEvento({ navigation, route }) {
       ? { uri: initialItem.imageUrl }
       : (initialItem?.coverImage || initialItem?.image || require('../assets/back-arroche.png')),
     participants: initialItem?.participants || [],
-    photos: initialItem?.photos || (initialItem?.image ? [{ id: 'photo-1', image: initialItem.image }] : []),
+    photos: (Array.isArray(initialItem?.photos) && initialItem.photos.length > 0) ? initialItem.photos : buildTrailPhotos(initialItem || {}),
     comments: initialItem?.comments || [],
   }));
 
@@ -117,6 +119,8 @@ export default function DetalhesEvento({ navigation, route }) {
   const [galleryContentWidth, setGalleryContentWidth] = useState(0);
   const [canScrollLeft, setCanScrollLeft] = useState(false);
   const [canScrollRight, setCanScrollRight] = useState(true);
+  const [photoViewerVisible, setPhotoViewerVisible] = useState(false);
+  const [photoViewerIndex, setPhotoViewerIndex] = useState(0);
 
   useEffect(() => {
     const showEvent = Platform.OS === 'ios' ? 'keyboardWillShow' : 'keyboardDidShow';
@@ -220,6 +224,7 @@ export default function DetalhesEvento({ navigation, route }) {
           coverImage: fetched.imageUrl
             ? { uri: fetched.imageUrl }
             : (fetched.image || prev.coverImage),
+          photos: (Array.isArray(fetched.photos) && fetched.photos.length > 0) ? fetched.photos : buildTrailPhotos(fetched),
         }));
         setRemainingSpots(spotsLeft);
         setTicketCount((prevCount) => {
@@ -252,6 +257,7 @@ export default function DetalhesEvento({ navigation, route }) {
         ...updatedTrail,
         remainingSpots: spotsLeft,
         totalSpots: updatedTrail.totalSpots || prev.totalSpots,
+        photos: (Array.isArray(updatedTrail.photos) && updatedTrail.photos.length > 0) ? updatedTrail.photos : buildTrailPhotos(updatedTrail),
       }));
       setRemainingSpots(spotsLeft);
       setTicketCount((prevCount) => (spotsLeft <= 0 ? 1 : Math.min(prevCount, spotsLeft)));
@@ -662,6 +668,12 @@ export default function DetalhesEvento({ navigation, route }) {
             )}
 
             <View style={styles.gallerySection}>
+              <PhotoViewerModal
+                visible={photoViewerVisible}
+                photos={(event.photos || []).filter((p) => !p.isUploadAction && p.image)}
+                initialIndex={photoViewerIndex}
+                onClose={() => setPhotoViewerVisible(false)}
+              />
               <View style={styles.galleryCarouselWrapper}>
                 <ScrollView
                   ref={galleryScrollRef}
@@ -689,13 +701,13 @@ export default function DetalhesEvento({ navigation, route }) {
                   {(event.photos || [])
                     .filter((p) => !p.isUploadAction && p.image)
                     .map((photo, index) => (
-                      <View key={photo.id || index} style={styles.photoCard}>
+                      <TouchableOpacity key={photo.id || index} style={styles.photoCard} activeOpacity={0.9} onPress={() => { setPhotoViewerIndex(index); setPhotoViewerVisible(true); }}>
                         <Image
                           source={photo.image}
                           style={styles.galleryImage}
                           resizeMode="cover"
                         />
-                      </View>
+                      </TouchableOpacity>
                     ))}
                 </ScrollView>
 

@@ -3,11 +3,14 @@ import {
   onAuthStateChanged,
   signInWithEmailAndPassword,
   createUserWithEmailAndPassword,
-  signOut
+  signOut,
+  deleteUser,
+  EmailAuthProvider,
+  reauthenticateWithCredential,
 } from 'firebase/auth';
 import { auth } from '../services/firebase';
-import { createUserProfile, getUserProfile } from '../services/userService';
-import { getGuideProfile, getStoredBankingInfo } from '../services/guideService';
+import { createUserProfile, getUserProfile, deleteUserAccountData } from '../services/userService';
+import { getGuideProfile, getStoredBankingInfo, clearStoredBankingInfo } from '../services/guideService';
 import { mockDatabase } from '../constants/mockAuth';
 
 const AuthContext = createContext({});
@@ -226,10 +229,27 @@ export function AuthProvider({ children }) {
   // Função para fazer logout
   const logOut = async () => {
     try {
-      await signOut(auth);
+      await Promise.race([
+        signOut(auth),
+        new Promise((resolve) => setTimeout(resolve, 3000)),
+      ]);
     } catch (e) {
       console.warn('Erro ao deslogar do Firebase:', e?.message);
+    } finally {
+      if (mockDatabase) {
+        mockDatabase.registeredUser = null;
+      }
+      setUser(null);
+      setUserProfile(null);
+      setGuideProfile(null);
+      setIsLoggedIn(false);
+      setIsRegistrationPending(false);
     }
+  };
+
+  const logout = logOut;
+
+  const resetLocalSession = useCallback(() => {
     if (mockDatabase) {
       mockDatabase.registeredUser = null;
     }
@@ -238,9 +258,79 @@ export function AuthProvider({ children }) {
     setGuideProfile(null);
     setIsLoggedIn(false);
     setIsRegistrationPending(false);
+  }, []);
+
+  const isRecentFirebaseLogin = (firebaseUser) => {
+    const lastSignInTime = firebaseUser?.metadata?.lastSignInTime;
+    if (!lastSignInTime) return false;
+    const lastSignInMs = new Date(lastSignInTime).getTime();
+    if (Number.isNaN(lastSignInMs)) return false;
+    return Date.now() - lastSignInMs < 4 * 60 * 1000;
   };
 
-  const logout = logOut;
+  // Exclui permanentemente a conta e seus dados associados no Firestore, Storage e Firebase Auth
+  const deleteAccount = async () => {
+    const currentUser = auth.currentUser;
+
+    // Fallback para sessão local/mock sem usuário ativo no Firebase Auth
+    if (!currentUser) {
+      if (user) {
+        const localUid = user.uid || user.id;
+        if (localUid) {
+          await clearStoredBankingInfo(localUid);
+        }
+        resetLocalSession();
+        return { success: true };
+      }
+      throw new Error('Nenhum usuário autenticado encontrado.');
+    }
+
+    const hasPasswordProvider = Boolean(
+      currentUser.providerData?.some((provider) => provider?.providerId === 'password')
+    );
+
+    // Se o login não for recente, solicita reautenticação antes de remover dados do Firestore/Storage
+    if (!isRecentFirebaseLogin(currentUser) && hasPasswordProvider && currentUser.email) {
+      return { requiresReauth: true };
+    }
+
+    await deleteUserAccountData(currentUser.uid);
+
+    try {
+      await deleteUser(currentUser);
+    } catch (authError) {
+      if (authError?.code === 'auth/requires-recent-login' && hasPasswordProvider && currentUser.email) {
+        return { requiresReauth: true };
+      }
+      throw authError;
+    }
+
+    resetLocalSession();
+    return { success: true };
+  };
+
+  // Reautentica o usuário com a senha atual e conclui a exclusão da conta
+  const reauthenticateAndDeleteAccount = async (password) => {
+    const currentUser = auth.currentUser;
+    if (!currentUser || !currentUser.email) {
+      const err = new Error('Sessão inválida. Faça login novamente para continuar.');
+      err.code = 'auth/no-current-user';
+      throw err;
+    }
+
+    if (!password || !String(password).trim()) {
+      const err = new Error('Informe sua senha atual para confirmar a exclusão.');
+      err.code = 'auth/missing-password';
+      throw err;
+    }
+
+    const credential = EmailAuthProvider.credential(currentUser.email, String(password));
+    await reauthenticateWithCredential(currentUser, credential);
+    await deleteUserAccountData(currentUser.uid);
+    await deleteUser(currentUser);
+    resetLocalSession();
+    return { success: true };
+  };
 
   // Atualiza em memória o perfil do guia (ex: dados bancários e Cadastur)
   const updateGuideProfile = useCallback((newData) => {
@@ -278,6 +368,8 @@ export function AuthProvider({ children }) {
         updateGuideProfile,
         logOut,
         logout,
+        deleteAccount,
+        reauthenticateAndDeleteAccount,
       }}
     >
       {children}

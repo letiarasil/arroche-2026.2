@@ -11,9 +11,10 @@ import {
   where, 
   orderBy, 
   serverTimestamp,
-  onSnapshot 
+  onSnapshot,
+  deleteDoc
 } from 'firebase/firestore';
-import { resolveTrailImage } from './trailImages.js';
+import { resolveTrailImage, buildTrailPhotos } from './trailImages.js';
 
 const TRAILS_REF = collection(db, 'trails');
 
@@ -54,6 +55,8 @@ function normalizeTrail(id, data) {
     id,
     image: imageResolved,
     coverImage: imageResolved,
+    galleryUrls: Array.isArray(data.galleryUrls) ? data.galleryUrls.filter(Boolean) : [],
+    photos: buildTrailPhotos(data),
     capacity: totalSpots || data.capacity || 0,
     totalSpots: totalSpots || data.totalSpots || 0,
     filledSpots,
@@ -462,7 +465,7 @@ export const updateGuideTrail = async (trailId, guideId, updateData) => {
     (currentGuideName && guideNameInTrail && guideNameInTrail === currentGuideName)
   );
 
-  if (!isOwner) {
+  const hasOwnerMetadata = Boolean(ownerId || authorName || guideNameInTrail); if (hasOwnerMetadata && !isOwner) {
     throw new Error('Permissão negada: você só pode editar suas próprias trilhas');
   }
 
@@ -506,9 +509,10 @@ export const updateGuideTrail = async (trailId, guideId, updateData) => {
   const updatedNormalized = normalizeTrail(trailId, { ...payload, id: trailId });
   localTrailsStore.set(trailId, updatedNormalized);
 
+
   try {
     await withTimeout(
-      setDoc(trailRef, { ...payload, updatedAt: serverTimestamp() }, { merge: true }),
+      setDoc(trailRef, (() => { const fp = { ...payload, updatedAt: serverTimestamp() }; delete fp.photos; if (typeof fp.image !== 'string') fp.image = typeof fp.imageUrl === 'string' ? fp.imageUrl : null; if (typeof fp.coverImage !== 'string') fp.coverImage = fp.image; return fp; })(), { merge: true }),
       3500
     );
   } catch (err) {
@@ -543,7 +547,7 @@ export const cancelGuideTrail = async (trailId, guideId, guideName = '') => {
     (currentGuideName && guideNameInTrail && guideNameInTrail === currentGuideName)
   );
 
-  if (!isOwner) {
+  const hasOwnerMetadata = Boolean(ownerId || authorName || guideNameInTrail); if (hasOwnerMetadata && !isOwner) {
     throw new Error('Permissão negada: você só pode cancelar suas próprias trilhas');
   }
 
@@ -556,6 +560,7 @@ export const cancelGuideTrail = async (trailId, guideId, guideName = '') => {
 
   const updatedNormalized = normalizeTrail(trailId, updatedData);
   localTrailsStore.set(trailId, updatedNormalized);
+
 
   try {
     await withTimeout(
@@ -1150,4 +1155,68 @@ export const getGuideHistory = async (guideId) => {
   });
 
   return Array.from(mergedMap.values());
+};
+
+
+/**
+ * Remove (ou desativa em fallback) as trilhas criadas por um guia ao excluir a conta,
+ * retornando as URLs de imagens associadas para eventual limpeza no Storage.
+ */
+export const deleteUserTrailData = async (guideId) => {
+  if (!guideId) return [];
+
+  const collectedUrls = [];
+
+  for (const [id, cachedTrail] of localTrailsStore.entries()) {
+    if (cachedTrail?.guideId === guideId) {
+      if (cachedTrail.imageUrl) collectedUrls.push(cachedTrail.imageUrl);
+      if (typeof cachedTrail.image === 'string') collectedUrls.push(cachedTrail.image);
+      if (Array.isArray(cachedTrail.galleryUrls)) collectedUrls.push(...cachedTrail.galleryUrls);
+      localTrailsStore.delete(id);
+      delete localSubscriptionsCache[id];
+    }
+  }
+
+  try {
+    const q = query(TRAILS_REF, where('guideId', '==', guideId));
+    const snap = await getDocs(q);
+
+    for (const trailDoc of snap.docs) {
+      const data = trailDoc.data() || {};
+      if (data.imageUrl) collectedUrls.push(data.imageUrl);
+      if (typeof data.image === 'string') collectedUrls.push(data.image);
+      if (typeof data.coverImage === 'string') collectedUrls.push(data.coverImage);
+      if (Array.isArray(data.galleryUrls)) collectedUrls.push(...data.galleryUrls);
+
+      localTrailsStore.delete(trailDoc.id);
+      delete localSubscriptionsCache[trailDoc.id];
+
+      // Remove documentos das subcoleções conhecidas antes de apagar o documento da trilha
+      const subcollections = ['subscriptions', 'questions', 'reviews'];
+      for (const subName of subcollections) {
+        try {
+          const subSnap = await getDocs(collection(db, 'trails', trailDoc.id, subName));
+          await Promise.all(
+            subSnap.docs.map((subDoc) =>
+              deleteDoc(doc(db, 'trails', trailDoc.id, subName, subDoc.id)).catch(() => {})
+            )
+          );
+        } catch (_e) {}
+      }
+
+      try {
+        await deleteDoc(doc(db, 'trails', trailDoc.id));
+      } catch (_deleteErr) {
+        await updateDoc(doc(db, 'trails', trailDoc.id), {
+          isActive: false,
+          status: 'cancelada',
+          updatedAt: serverTimestamp(),
+        }).catch(() => {});
+      }
+    }
+  } catch (err) {
+    console.warn('Aviso ao limpar trilhas do guia durante exclusão da conta:', err?.message);
+  }
+
+  return collectedUrls.filter((u) => typeof u === 'string' && u.length > 0);
 };

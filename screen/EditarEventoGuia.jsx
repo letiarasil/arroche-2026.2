@@ -20,12 +20,20 @@ import { auth } from '../services/firebase';
 import { useAuth } from '../contexts/AuthContext';
 import { updateGuideTrail, getTrailById } from '../services/trailService';
 import { uploadImageToCloudinary } from '../services/cloudinaryService';
-import { resolveTrailImage } from '../services/trailImages';
+import { resolveTrailImage, extractRawTrailImage } from '../services/trailImages';
 import { formatAndValidateDateInput, formatAndValidateTimeInput, isValidDateString, isValidTimeString } from '../utils/dateValidation';
 import MenuGuia from '../components/MenuGuia';
 
 function isLocalUri(value) {
-  return typeof value === 'string' && (value.startsWith('file://') || value.startsWith('content://'));
+  return (
+    typeof value === 'string' &&
+    (value.startsWith('file://') ||
+      value.startsWith('content://') ||
+      value.startsWith('ph://') ||
+      value.startsWith('assets-library://') ||
+      value.startsWith('blob:') ||
+      value.startsWith('data:'))
+  );
 }
 
 export default function EditarEventoGuia({ navigation, route }) {
@@ -61,6 +69,7 @@ export default function EditarEventoGuia({ navigation, route }) {
   const trailId = route?.params?.trailId || initialItem?.id;
 
   const [coverImageUri, setCoverImageUri] = useState(null);
+  const [galleryUris, setGalleryUris] = useState([]);
   const [trailName, setTrailName] = useState(initialItem?.title || initialItem?.name || '');
   const [description, setDescription] = useState(initialItem?.description || '');
   const [difficulty, setDifficulty] = useState(initialItem?.difficulty || 'Fácil');
@@ -102,21 +111,54 @@ export default function EditarEventoGuia({ navigation, route }) {
 
   useEffect(() => {
     async function loadData() {
+      const extractGalleryList = (source) => {
+        if (!source) return [];
+        if (Array.isArray(source.galleryUrls) && source.galleryUrls.length > 0) {
+          return source.galleryUrls.map(extractRawTrailImage).filter(Boolean);
+        }
+        if (Array.isArray(source.photos) && source.photos.length > 0) {
+          const coverRaw = extractRawTrailImage(
+            source.imageUrl || source.image || source.coverImage || source.imageKey
+          );
+          return source.photos
+            .filter((p) => p && !p.isUploadAction && p.id !== 'photo-cover')
+            .map((p) => extractRawTrailImage(p.uri || p.imageUrl || p.imageKey || p.image))
+            .filter((val) => Boolean(val) && val !== coverRaw);
+        }
+        return [];
+      };
+
       if (initialItem) {
         if (!checkOwnership(initialItem)) return;
-        const rawImg =
+        const rawImg = extractRawTrailImage(
           initialItem.imageUrl ||
-          (typeof initialItem.image === 'string' ? initialItem.image : initialItem.image?.uri) ||
+          initialItem.image ||
           initialItem.imageKey ||
-          initialItem.coverImage;
+          initialItem.coverImage
+        );
         if (rawImg) {
-          setCoverImageUri(typeof rawImg === 'string' ? rawImg : rawImg?.uri);
+          setCoverImageUri(rawImg);
+        }
+        const initialGallery = extractGalleryList(initialItem);
+        if (initialGallery.length > 0) {
+          setGalleryUris(initialGallery);
         }
         if (initialItem.date) {
           setDate(formatAndValidateDateInput(initialItem.date));
         }
         if (initialItem.departureTime) {
           setDepartureTime(formatAndValidateTimeInput(initialItem.departureTime));
+        }
+        if (trailId) {
+          try {
+            const latest = await getTrailById(trailId);
+            if (latest) {
+              const latestGallery = extractGalleryList(latest);
+              if (latestGallery.length > 0) {
+                setGalleryUris(latestGallery);
+              }
+            }
+          } catch (_e) {}
         }
         return;
       }
@@ -138,13 +180,19 @@ export default function EditarEventoGuia({ navigation, route }) {
             setDuration(fetched.duration || '');
             setCapacity(String(fetched.capacity || fetched.totalSpots || '12'));
             setPrice(String(fetched.price || '10.00'));
-            const fetchedImg =
+
+            const fetchedImg = extractRawTrailImage(
               fetched.imageUrl ||
-              (typeof fetched.image === 'string' ? fetched.image : fetched.image?.uri) ||
+              fetched.image ||
               fetched.imageKey ||
-              fetched.coverImage;
+              fetched.coverImage
+            );
             if (fetchedImg) {
-              setCoverImageUri(typeof fetchedImg === 'string' ? fetchedImg : fetchedImg?.uri);
+              setCoverImageUri(fetchedImg);
+            }
+            const fetchedGallery = extractGalleryList(fetched);
+            if (fetchedGallery.length > 0) {
+              setGalleryUris(fetchedGallery);
             }
           }
         } catch (_e) {
@@ -177,6 +225,33 @@ export default function EditarEventoGuia({ navigation, route }) {
     } catch (_err) {
       Alert.alert('Erro', 'Não foi possível acessar a galeria de imagens.');
     }
+  };
+
+  const handlePickGalleryImages = async () => {
+    try {
+      const permission = await ImagePicker.requestMediaLibraryPermissionsAsync();
+      if (!permission.granted) {
+        Alert.alert('Permissão necessária', 'Permita o acesso à galeria para adicionar fotos.');
+        return;
+      }
+
+      const result = await ImagePicker.launchImageLibraryAsync({
+        mediaTypes: ['images'],
+        allowsMultipleSelection: true,
+        quality: 0.8,
+      });
+
+      if (!result.canceled && result.assets && result.assets.length > 0) {
+        const newUris = result.assets.map((a) => a.uri);
+        setGalleryUris((prev) => [...prev, ...newUris]);
+      }
+    } catch (_err) {
+      Alert.alert('Erro', 'Não foi possível selecionar fotos adicionais.');
+    }
+  };
+
+  const handleRemoveGalleryImage = (index) => {
+    setGalleryUris((prev) => prev.filter((_, i) => i !== index));
   };
 
   const handleDateManualChange = (text) => {
@@ -220,6 +295,19 @@ export default function EditarEventoGuia({ navigation, route }) {
         throw new Error('A imagem não gerou uma URL pública.');
       }
 
+      // Faz upload das imagens de galeria que ainda são URIs locais
+      const galleryDownloadUrls = [];
+      for (let i = 0; i < galleryUris.length; i++) {
+        const gUri = galleryUris[i];
+        if (isLocalUri(gUri)) {
+          const url = await uploadImageToCloudinary(gUri, `arroche/trails/${guideUid}`);
+          if (url) galleryDownloadUrls.push(url);
+        } else if (gUri) {
+          // URL remota já existente — mantém como está
+          galleryDownloadUrls.push(gUri);
+        }
+      }
+
       const formattedDistance = distanceKm ? `${distanceKm} km` : distanceKm;
 
       await updateGuideTrail(trailId, guideUid, {
@@ -238,6 +326,7 @@ export default function EditarEventoGuia({ navigation, route }) {
         price: parseFloat(price.replace('R$', '').replace(',', '.').trim()) || 0.0,
         image: finalImageUrl,
         imageUrl: finalImageUrl,
+        galleryUrls: galleryDownloadUrls,
         guideName,
       });
 
@@ -337,6 +426,51 @@ export default function EditarEventoGuia({ navigation, route }) {
               <Text style={styles.coverChangeText}>Trocar foto</Text>
             </View>
           </TouchableOpacity>
+
+          {/* Seção de fotos adicionais da galeria */}
+          <Text style={styles.label}>Imagens da Trilha</Text>
+          <TouchableOpacity
+            style={styles.uploadBox}
+            activeOpacity={0.8}
+            onPress={handlePickGalleryImages}
+          >
+            <View style={styles.uploadPlaceholder}>
+              <Feather name="image" size={18} color="#6B7280" />
+              <Text style={styles.uploadText}>
+                {galleryUris.length > 0
+                  ? `Adicionar mais imagens (${galleryUris.length} selecionada${galleryUris.length > 1 ? 's' : ''})`
+                  : 'Adicionar imagens da galeria'}
+              </Text>
+            </View>
+          </TouchableOpacity>
+
+          {galleryUris.length > 0 && (
+            <ScrollView
+              horizontal
+              showsHorizontalScrollIndicator={false}
+              contentContainerStyle={styles.galleryPreviewRow}
+            >
+              {galleryUris.map((uri, index) => (
+                <View key={`${uri}_${index}`} style={styles.galleryThumbWrapper}>
+                  <Image
+                    source={
+                      uri.startsWith('http') || isLocalUri(uri)
+                        ? { uri }
+                        : resolveTrailImage(uri)
+                    }
+                    style={styles.galleryThumbImage}
+                  />
+                  <TouchableOpacity
+                    style={styles.galleryThumbDeleteBtn}
+                    onPress={() => handleRemoveGalleryImage(index)}
+                    activeOpacity={0.8}
+                  >
+                    <Feather name="x" size={12} color="#FFFFFF" />
+                  </TouchableOpacity>
+                </View>
+              ))}
+            </ScrollView>
+          )}
 
           <Text style={styles.label}>Nome da Trilha *</Text>
           <TextInput
@@ -636,6 +770,15 @@ const styles = StyleSheet.create({
     fontWeight: '600',
     color: '#111827',
   },
+  uploadBox: {
+    backgroundColor: '#FFFFFF',
+    borderWidth: 1,
+    borderColor: '#E5E7EB',
+    borderRadius: 10,
+    height: 48,
+    justifyContent: 'center',
+    alignItems: 'center',
+  },
   uploadPlaceholder: {
     flexDirection: 'row',
     alignItems: 'center',
@@ -646,6 +789,32 @@ const styles = StyleSheet.create({
     fontSize: 13.5,
     color: '#6B7280',
     fontWeight: '500',
+  },
+  // Galeria de fotos adicionais
+  galleryPreviewRow: {
+    paddingVertical: 10,
+    gap: 8,
+  },
+  galleryThumbWrapper: {
+    position: 'relative',
+    marginRight: 8,
+  },
+  galleryThumbImage: {
+    width: 80,
+    height: 80,
+    borderRadius: 8,
+    backgroundColor: '#E5E7EB',
+  },
+  galleryThumbDeleteBtn: {
+    position: 'absolute',
+    top: 4,
+    right: 4,
+    backgroundColor: 'rgba(239, 68, 68, 0.9)',
+    borderRadius: 10,
+    width: 20,
+    height: 20,
+    alignItems: 'center',
+    justifyContent: 'center',
   },
   rowInputs: {
     flexDirection: 'row',

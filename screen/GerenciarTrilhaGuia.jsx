@@ -27,7 +27,8 @@ import {
   addTrailQuestion,
   cancelGuideTrail,
 } from '../services/trailService';
-import { resolveTrailImage } from '../services/trailImages';
+import { resolveTrailImage, buildTrailPhotos } from '../services/trailImages';
+import PhotoViewerModal from '../components/PhotoViewerModal';
 import MenuGuia from '../components/MenuGuia';
 import TabSelector from '../components/TabSelector';
 
@@ -54,6 +55,8 @@ export default function GerenciarTrilhaGuia({ navigation, route }) {
   const [comments, setComments] = useState([]);
   const [newComment, setNewComment] = useState('');
   const [isSendingComment, setIsSendingComment] = useState(false);
+  const [photoViewerVisible, setPhotoViewerVisible] = useState(false);
+  const [photoViewerIndex, setPhotoViewerIndex] = useState(0);
 
   const mainScrollRef = useRef(null);
 
@@ -86,6 +89,15 @@ export default function GerenciarTrilhaGuia({ navigation, route }) {
   useEffect(() => {
     loadData();
   }, [loadData]);
+
+  useEffect(() => {
+    const unsubscribe = navigation?.addListener?.('focus', () => {
+      loadData();
+    });
+    return () => {
+      if (typeof unsubscribe === 'function') unsubscribe();
+    };
+  }, [navigation, loadData]);
 
   useEffect(() => {
     if (!trailId) return;
@@ -297,6 +309,7 @@ export default function GerenciarTrilhaGuia({ navigation, route }) {
       trail.imageKey
   );
   const guideDisplayName = trail.guideName || guideProfile?.name || userProfile?.name || 'João Lucas';
+  const trailPhotos = buildTrailPhotos(trail);
   const totalCapacity = trail.capacity || trail.totalSpots || 12;
   const totalBookedSpots = (subscriptions || [])
     .filter((item) => item && item.status !== 'cancelada')
@@ -402,12 +415,22 @@ export default function GerenciarTrilhaGuia({ navigation, route }) {
                   >
                     <Feather name="upload" size={24} color="#9CA3AF" />
                   </TouchableOpacity>
-
-                  <Image
-                    source={coverSource}
-                    style={styles.galleryImage}
-                    resizeMode="cover"
-                  />
+                  {(trailPhotos.length > 0 ? trailPhotos : [{ id: 'cover', image: coverSource }]).map((photo, index) => (
+                    <TouchableOpacity
+                      key={photo.id || index}
+                      activeOpacity={0.9}
+                      onPress={() => {
+                        setPhotoViewerIndex(index);
+                        setPhotoViewerVisible(true);
+                      }}
+                    >
+                      <Image
+                        source={photo.image}
+                        style={styles.galleryImage}
+                        resizeMode="cover"
+                      />
+                    </TouchableOpacity>
+                  ))}
                 </ScrollView>
 
                 <Text style={[styles.sectionHeaderGreen, { marginTop: 18 }]}>
@@ -615,6 +638,13 @@ export default function GerenciarTrilhaGuia({ navigation, route }) {
       </KeyboardAvoidingView>
 
       <MenuGuia activeTab="Trilhas" navigation={navigation} />
+
+      <PhotoViewerModal
+        visible={photoViewerVisible}
+        photos={trailPhotos}
+        initialIndex={photoViewerIndex}
+        onClose={() => setPhotoViewerVisible(false)}
+      />
     </View>
   );
 }

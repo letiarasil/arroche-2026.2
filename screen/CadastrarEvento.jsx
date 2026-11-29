@@ -26,7 +26,7 @@ import { formatAndValidateDateInput, formatAndValidateTimeInput, isValidDateStri
 import MenuGuia from '../components/MenuGuia';
 
 function isLocalUri(value) {
-  return typeof value === 'string' && (value.startsWith('file://') || value.startsWith('content://'));
+  return typeof value === 'string' && (value.startsWith('file://') || value.startsWith('content://') || value.startsWith('ph://') || value.startsWith('assets-library://') || value.startsWith('blob:') || value.startsWith('data:'));
 }
 
 export default function CadastrarEvento({ navigation }) {

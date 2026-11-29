@@ -102,6 +102,7 @@ function deduplicateSubscriptions(list = []) {
         userId: item.userId || existing.userId,
         avatar: item.avatar || existing.avatar,
         ticketCount: item.ticketCount || existing.ticketCount || 1,
+        titularCancelled: Boolean(item.titularCancelled || existing.titularCancelled),
         present:
           candidateLocalTime > existingLocalTime
             ? Boolean(item.present)
@@ -141,6 +142,8 @@ function deduplicateSubscriptions(list = []) {
         name: item.name || existing.name,
         email: item.email || existing.email,
         userId: hikerId,
+        ticketCount: item.ticketCount !== undefined ? item.ticketCount : existing.ticketCount,
+        titularCancelled: Boolean(item.titularCancelled || existing.titularCancelled),
         present:
           candidateLocalTime > existingLocalTime
             ? Boolean(item.present)
@@ -573,7 +576,28 @@ export const getTrailSubscriptions = async (trailId) => {
     const subCol = collection(db, 'trails', trailId, 'subscriptions');
     const snap = await getDocs(subCol);
     if (!snap.empty) {
-      const firestoreList = snap.docs.map((d) => ({ id: d.id, ...d.data() }));
+      const cancelledIds = new Set();
+      const firestoreList = [];
+
+      snap.docs.forEach((d) => {
+        const data = d.data() || {};
+        if (data.status === 'cancelada') {
+          cancelledIds.add(String(d.id));
+          if (data.localId) cancelledIds.add(String(data.localId));
+          if (data.userId) cancelledIds.add(`user_${String(data.userId).trim()}`);
+        } else {
+          firestoreList.push({ id: d.id, ...data });
+        }
+      });
+
+      if (localSubscriptionsCache[trailId]) {
+        localSubscriptionsCache[trailId] = localSubscriptionsCache[trailId].filter((item) => {
+          const idMatch = cancelledIds.has(String(item.id)) || cancelledIds.has(String(item.localId));
+          const userMatch = item.userId ? cancelledIds.has(`user_${String(item.userId).trim()}`) : false;
+          return !idMatch && !userMatch && item.status !== 'cancelada';
+        });
+      }
+
       return deduplicateSubscriptions([
         ...(localSubscriptionsCache[trailId] || []),
         ...firestoreList,
@@ -583,7 +607,9 @@ export const getTrailSubscriptions = async (trailId) => {
     console.warn('Aviso ao buscar inscrições da trilha:', err?.message);
   }
 
-  return deduplicateSubscriptions(localSubscriptionsCache[trailId] || []);
+  return deduplicateSubscriptions(
+    (localSubscriptionsCache[trailId] || []).filter((item) => item.status !== 'cancelada')
+  );
 };
 
 export const addTrailSubscription = async (trailId, subscriberData) => {
@@ -780,9 +806,27 @@ export const listenTrailSubscriptions = (trailId, onUpdate, onError) => {
     const unsubscribeFirestore = onSnapshot(
       subCol,
       (snap) => {
-        const firestoreList = snap.docs
-          .map((d) => ({ id: d.id, ...d.data() }))
-          .filter((item) => item.status !== 'cancelada');
+        const cancelledIds = new Set();
+        const firestoreList = [];
+
+        snap.docs.forEach((d) => {
+          const data = d.data() || {};
+          if (data.status === 'cancelada') {
+            cancelledIds.add(String(d.id));
+            if (data.localId) cancelledIds.add(String(data.localId));
+            if (data.userId) cancelledIds.add(`user_${String(data.userId).trim()}`);
+          } else {
+            firestoreList.push({ id: d.id, ...data });
+          }
+        });
+
+        if (localSubscriptionsCache[trailId]) {
+          localSubscriptionsCache[trailId] = localSubscriptionsCache[trailId].filter((item) => {
+            const idMatch = cancelledIds.has(String(item.id)) || cancelledIds.has(String(item.localId));
+            const userMatch = item.userId ? cancelledIds.has(`user_${String(item.userId).trim()}`) : false;
+            return !idMatch && !userMatch && item.status !== 'cancelada';
+          });
+        }
 
         const finalList = deduplicateSubscriptions([
           ...(localSubscriptionsCache[trailId] || []),
@@ -813,53 +857,116 @@ export const listenTrailSubscriptions = (trailId, onUpdate, onError) => {
   }
 };
 
-export const cancelTrailSubscription = async (trailId, userId, ticketCount = 1) => {
+export const cancelTrailSubscription = async (trailId, userId, optionsOrTickets = 1) => {
   if (!trailId) throw new Error('ID da trilha é obrigatório');
+
+  let ticketCount = 1;
+  let cancelOnlyTitular = false;
+  let subscriptionId = null;
+
+  if (typeof optionsOrTickets === 'object' && optionsOrTickets !== null) {
+    ticketCount = Math.max(1, Number(optionsOrTickets.ticketCount || 1) || 1);
+    cancelOnlyTitular = Boolean(optionsOrTickets.cancelOnlyTitular);
+    subscriptionId = optionsOrTickets.subscriptionId ? String(optionsOrTickets.subscriptionId) : null;
+  } else {
+    ticketCount = Math.max(1, Number(optionsOrTickets || 1) || 1);
+  }
+
   const currentUid = userId || auth.currentUser?.uid;
-  const fallbackTickets = Math.max(1, Number(ticketCount || 1) || 1);
-  let ticketsToRestore = 0;
+  let spotsToRestore = cancelOnlyTitular ? 1 : ticketCount;
 
   try {
-    if (localSubscriptionsCache[trailId]) {
-      const cachedSubs = localSubscriptionsCache[trailId].filter(
-        (item) => String(item.userId || item.uid || '') === String(currentUid) && item.status !== 'cancelada'
-      );
-      if (cachedSubs.length > 0) {
-        ticketsToRestore = cachedSubs.reduce(
-          (sum, item) => sum + Math.max(1, Number(item.ticketCount ?? 1) || 1),
-          0
-        );
-      }
-    }
-
     const subCol = collection(db, 'trails', trailId, 'subscriptions');
-    const q = query(subCol, where('userId', '==', currentUid));
-    const snap = await getDocs(q);
+    let matchedDocSnaps = [];
 
-    let firestoreTickets = 0;
-    for (const docSnap of snap.docs) {
-      const subData = docSnap.data() || {};
-      if (subData.status !== 'cancelada') {
-        firestoreTickets += Math.max(1, Number(subData.ticketCount ?? 1) || 1);
+    if (subscriptionId && !subscriptionId.startsWith('sub_')) {
+      try {
+        const directDoc = await getDoc(doc(db, 'trails', trailId, 'subscriptions', subscriptionId));
+        if (directDoc.exists()) {
+          matchedDocSnaps.push(directDoc);
+        }
+      } catch (_e) {}
+    }
+
+    if (matchedDocSnaps.length === 0 && currentUid) {
+      const q = query(subCol, where('userId', '==', currentUid));
+      const snap = await getDocs(q);
+      matchedDocSnaps = snap.docs.filter((d) => (d.data() || {}).status !== 'cancelada');
+    }
+
+    if (matchedDocSnaps.length === 0) {
+      try {
+        const allSnap = await getDocs(subCol);
+        matchedDocSnaps = allSnap.docs.filter((d) => {
+          const data = d.data() || {};
+          if (data.status === 'cancelada') return false;
+          const matchSubId = subscriptionId && (d.id === subscriptionId || data.localId === subscriptionId);
+          const matchUser = currentUid && (String(data.userId) === String(currentUid) || String(data.uid) === String(currentUid));
+          return Boolean(matchSubId || matchUser);
+        });
+      } catch (_e) {}
+    }
+
+    if (cancelOnlyTitular) {
+      spotsToRestore = 1;
+      for (const docSnap of matchedDocSnaps) {
+        const data = docSnap.data() || {};
+        const curCount = Math.max(1, Number(data.ticketCount || 1) || 1);
+        const newCount = Math.max(0, curCount - 1);
+        await updateDoc(doc(db, 'trails', trailId, 'subscriptions', docSnap.id), {
+          titularCancelled: true,
+          ticketCount: newCount,
+          status: newCount === 0 ? 'cancelada' : 'confirmada',
+          updatedAt: serverTimestamp(),
+        });
       }
 
-      await updateDoc(doc(db, 'trails', trailId, 'subscriptions', docSnap.id), {
-        status: 'cancelada',
-        updatedAt: serverTimestamp(),
-      });
-    }
+      if (localSubscriptionsCache[trailId]) {
+        localSubscriptionsCache[trailId] = localSubscriptionsCache[trailId]
+          .map((item) => {
+            const isMatch =
+              (subscriptionId && (String(item.id) === subscriptionId || String(item.localId) === subscriptionId)) ||
+              (currentUid && String(item.userId || item.uid || '') === String(currentUid));
+            if (isMatch) {
+              const curCount = Math.max(1, Number(item.ticketCount || 1) || 1);
+              const newCount = Math.max(0, curCount - 1);
+              return {
+                ...item,
+                titularCancelled: true,
+                ticketCount: newCount,
+                status: newCount === 0 ? 'cancelada' : item.status,
+              };
+            }
+            return item;
+          })
+          .filter((item) => item.status !== 'cancelada');
+        notifyLocalSubscriptionListeners(trailId);
+      }
+    } else {
+      let foundTicketSum = 0;
+      for (const docSnap of matchedDocSnaps) {
+        const data = docSnap.data() || {};
+        foundTicketSum += Math.max(1, Number(data.ticketCount || 1) || 1);
+        await updateDoc(doc(db, 'trails', trailId, 'subscriptions', docSnap.id), {
+          status: 'cancelada',
+          titularCancelled: true,
+          updatedAt: serverTimestamp(),
+        });
+      }
 
-    if (firestoreTickets > 0) {
-      ticketsToRestore = firestoreTickets;
-    } else if (ticketsToRestore <= 0) {
-      ticketsToRestore = fallbackTickets;
-    }
+      if (foundTicketSum > 0) {
+        spotsToRestore = foundTicketSum;
+      }
 
-    if (localSubscriptionsCache[trailId]) {
-      localSubscriptionsCache[trailId] = localSubscriptionsCache[trailId].filter(
-        (item) => String(item.userId || item.uid || '') !== String(currentUid)
-      );
-      notifyLocalSubscriptionListeners(trailId);
+      if (localSubscriptionsCache[trailId]) {
+        localSubscriptionsCache[trailId] = localSubscriptionsCache[trailId].filter((item) => {
+          const isMatch =
+            (subscriptionId && (String(item.id) === subscriptionId || String(item.localId) === subscriptionId)) ||
+            (currentUid && String(item.userId || item.uid || '') === String(currentUid));
+          return !isMatch && item.status !== 'cancelada';
+        });
+        notifyLocalSubscriptionListeners(trailId);
+      }
     }
 
     let finalRemaining = null;
@@ -869,12 +976,12 @@ export const cancelTrailSubscription = async (trailId, userId, ticketCount = 1) 
       const tData = trailSnap.data();
       const currentFilled = Number(tData.filledSpots ?? 0) || 0;
       const totalSpots = Number(tData.totalSpots ?? tData.capacity ?? 0) || 0;
-      const newFilled = Math.max(0, currentFilled - ticketsToRestore);
+      const newFilled = Math.max(0, currentFilled - spotsToRestore);
       const currentRemaining = computeRemainingSpots(tData);
       const newRemaining =
         totalSpots > 0
-          ? Math.min(totalSpots, currentRemaining + ticketsToRestore)
-          : currentRemaining + ticketsToRestore;
+          ? Math.min(totalSpots, currentRemaining + spotsToRestore)
+          : currentRemaining + spotsToRestore;
 
       await updateDoc(trailRef, {
         filledSpots: newFilled,
@@ -884,16 +991,19 @@ export const cancelTrailSubscription = async (trailId, userId, ticketCount = 1) 
       });
 
       finalRemaining = newRemaining;
-      localTrailsStore.set(trailId, normalizeTrail(trailId, {
-        ...tData,
-        filledSpots: newFilled,
-        remainingSpots: newRemaining,
-        vagasRestantes: newRemaining,
-      }));
+      localTrailsStore.set(
+        trailId,
+        normalizeTrail(trailId, {
+          ...tData,
+          filledSpots: newFilled,
+          remainingSpots: newRemaining,
+          vagasRestantes: newRemaining,
+        })
+      );
     }
 
     return {
-      restoredTickets: ticketsToRestore,
+      restoredTickets: spotsToRestore,
       remainingSpots: finalRemaining,
     };
   } catch (err) {

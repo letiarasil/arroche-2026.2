@@ -229,46 +229,51 @@ export default function GerenciarTrilhaGuia({ navigation, route }) {
 
     validSubs.forEach((sub, sIdx) => {
       const safeSubId = String(sub?.id || sub?.localId || `sub_${sIdx}`);
-      const spots = parseInt(sub.ticketCount, 10) || 1;
+      const spots = parseInt(sub.ticketCount, 10) || 0;
+      const companions = Array.isArray(sub.companions) ? sub.companions : [];
+      const isTitularCancelled = Boolean(sub.titularCancelled);
 
-      // 1. Participante responsável / titular
-      list.push({
-        id: safeSubId,
-        subscriptionId: safeSubId,
-        name: sub.name || 'Aventureiro',
-        email: sub.email || 'Email não informado',
-        avatar: sub.avatar || null,
-        isCompanion: false,
-        ticketCount: spots,
-        present: Boolean(sub.present),
-      });
+      // 1. Participante responsável / titular (somente se não cancelou a própria vaga)
+      if (!isTitularCancelled) {
+        list.push({
+          id: safeSubId,
+          subscriptionId: safeSubId,
+          name: sub.name || 'Aventureiro',
+          email: sub.email || 'Email não informado',
+          avatar: sub.avatar || null,
+          isCompanion: false,
+          ticketCount: spots > 0 ? spots : 1,
+          present: Boolean(sub.present),
+        });
+      }
 
       // 2. Acompanhantes identificados vinculados à reserva
-      const companions = Array.isArray(sub.companions) ? sub.companions : [];
-      if (spots > 1) {
-        for (let i = 0; i < spots - 1; i++) {
-          const compData = companions[i];
-          const compName =
-            typeof compData === 'string'
-              ? compData.trim()
-              : (compData?.name || '').trim() || `Acompanhante ${i + 1}`;
-          const compId =
-            typeof compData === 'object' && compData?.id
-              ? String(compData.id)
-              : `${safeSubId}_comp_${i}`;
-          const compPresent =
-            typeof compData === 'object' ? Boolean(compData.present) : false;
+      const numCompanions = isTitularCancelled
+        ? (spots > 0 ? Math.min(spots, companions.length) : companions.length)
+        : Math.max(0, spots - 1);
 
-          list.push({
-            id: compId,
-            subscriptionId: safeSubId,
-            name: compName,
-            isCompanion: true,
-            companionIndex: i + 1,
-            responsibleName: sub.name || 'Responsável',
-            present: compPresent,
-          });
-        }
+      for (let i = 0; i < numCompanions; i++) {
+        const compData = companions[i];
+        const compName =
+          typeof compData === 'string'
+            ? compData.trim()
+            : (compData?.name || '').trim() || `Acompanhante ${i + 1}`;
+        const compId =
+          typeof compData === 'object' && compData?.id
+            ? String(compData.id)
+            : `${safeSubId}_comp_${i}`;
+        const compPresent =
+          typeof compData === 'object' ? Boolean(compData.present) : false;
+
+        list.push({
+          id: compId,
+          subscriptionId: safeSubId,
+          name: compName,
+          isCompanion: true,
+          companionIndex: i + 1,
+          responsibleName: sub.name || 'Responsável',
+          present: compPresent,
+        });
       }
     });
 

@@ -239,15 +239,6 @@ export default function HomeGuia({ navigation, route }) {
                       ? 'Tente pesquisar por outros termos.'
                       : 'Cadastre sua primeira trilha para conectar-se com trilheiros!'}
                   </Text>
-                  {!searchQuery && (
-                    <TouchableOpacity
-                      style={styles.emptyButton}
-                      onPress={handleOpenCadastrarEvento}
-                      activeOpacity={0.8}
-                    >
-                      <Text style={styles.emptyButtonText}>+ Cadastrar Evento</Text>
-                    </TouchableOpacity>
-                  )}
                 </View>
               ) : (
                 <View style={styles.gridContainer}>
@@ -365,7 +356,7 @@ const styles = StyleSheet.create({
     flex: 1,
   },
   scrollContent: {
-    paddingBottom: 90,
+    paddingBottom: 130,
   },
   loadingContainer: {
     flex: 1,
@@ -477,7 +468,7 @@ const styles = StyleSheet.create({
   },
   floatingButtonWrapper: {
     position: 'absolute',
-    bottom: Platform.OS === 'ios' ? 74 : 64,
+    bottom: Platform.OS === 'ios' ? 98 : 88,
     left: 0,
     right: 0,
     alignItems: 'center',

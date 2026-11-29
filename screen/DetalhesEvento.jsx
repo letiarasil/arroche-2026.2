@@ -101,6 +101,8 @@ export default function DetalhesEvento({ navigation, route }) {
 
   const [showConfirmationModal, setShowConfirmationModal] = useState(false);
   const [showCancelModal, setShowCancelModal] = useState(false);
+  const [cancelChoice, setCancelChoice] = useState('only_mine');
+  const [userSubscription, setUserSubscription] = useState(null);
   const [isCancelling, setIsCancelling] = useState(false);
 
   const [comments, setComments] = useState(event.comments || []);
@@ -161,6 +163,7 @@ export default function DetalhesEvento({ navigation, route }) {
           (s) => String(s.userId || s.uid || '') === String(currentUid) && s.status !== 'cancelada'
         );
         if (userSub && isMounted) {
+          setUserSubscription(userSub);
           const count = Math.max(1, Number(userSub.ticketCount ?? 1) || 1);
           setReservedTicketCount(count);
           setIsSubscribed(true);
@@ -172,6 +175,11 @@ export default function DetalhesEvento({ navigation, route }) {
       isMounted = false;
     };
   }, [eventId, user?.uid, isSubscribed]);
+
+  const hasCompanions = Boolean(
+    (reservedTicketCount > 1 || (Array.isArray(userSubscription?.companions) && userSubscription.companions.length > 0)) &&
+    !userSubscription?.titularCancelled
+  );
 
   const fetchFromFirestore = useCallback(async () => {
     if (!eventId) return;
@@ -348,14 +356,19 @@ export default function DetalhesEvento({ navigation, route }) {
     setIsCancelling(true);
     const trailId = event.id || eventId;
     const currentUserId = auth.currentUser?.uid || user?.uid;
+    const isOnlyMine = hasCompanions && cancelChoice === 'only_mine';
     const expectedCount = Math.max(1, Number(reservedTicketCount ?? ticketCount ?? 1) || 1);
 
     try {
-      let restoredCount = expectedCount;
+      let restoredCount = isOnlyMine ? 1 : expectedCount;
       let exactRemainingFromDb = null;
 
       if (trailId && currentUserId) {
-        const result = await cancelTrailSubscription(trailId, currentUserId, expectedCount);
+        const result = await cancelTrailSubscription(trailId, currentUserId, {
+          ticketCount: expectedCount,
+          cancelOnlyTitular: isOnlyMine,
+          subscriptionId: userSubscription?.id,
+        });
         if (result && typeof result === 'object') {
           if (typeof result.restoredTickets === 'number' && result.restoredTickets > 0) {
             restoredCount = result.restoredTickets;
@@ -366,38 +379,78 @@ export default function DetalhesEvento({ navigation, route }) {
         }
       }
 
-      removeSubscription(event.id);
-      removeSubscription(eventId);
-      setIsSubscribed(false);
       setShowCancelModal(false);
-      setRemainingSpots((prev) =>
-        exactRemainingFromDb !== null
-          ? exactRemainingFromDb
-          : Math.min(event.totalSpots || prev + restoredCount, prev + restoredCount)
-      );
-      setReservedTicketCount(1);
-      setTicketCount(1);
 
-      Alert.alert(
-        'Inscrição Cancelada',
-        'Sua participação foi cancelada com sucesso. O valor pago será estornado em até 3 dias úteis.'
-      );
+      if (isOnlyMine) {
+        const updatedCount = Math.max(1, expectedCount - 1);
+        setReservedTicketCount(updatedCount);
+        setTicketCount(updatedCount);
+        setUserSubscription((prev) =>
+          prev ? { ...prev, titularCancelled: true, ticketCount: updatedCount } : null
+        );
+        setRemainingSpots((prev) =>
+          exactRemainingFromDb !== null
+            ? exactRemainingFromDb
+            : Math.min(event.totalSpots || prev + 1, prev + 1)
+        );
+
+        Alert.alert(
+          'Vaga Cancelada',
+          'Sua vaga foi cancelada com sucesso. A inscrição dos seus acompanhantes continua ativa.'
+        );
+      } else {
+        removeSubscription(event.id);
+        removeSubscription(eventId);
+        setIsSubscribed(false);
+        setUserSubscription(null);
+        setRemainingSpots((prev) =>
+          exactRemainingFromDb !== null
+            ? exactRemainingFromDb
+            : Math.min(event.totalSpots || prev + restoredCount, prev + restoredCount)
+        );
+        setReservedTicketCount(1);
+        setTicketCount(1);
+
+        Alert.alert(
+          'Inscrição Cancelada',
+          'Sua participação foi cancelada com sucesso. O valor pago será estornado em até 3 dias úteis.'
+        );
+      }
     } catch (err) {
       console.warn('Erro ao cancelar participação no Firestore:', err?.message);
-      removeSubscription(event.id);
-      removeSubscription(eventId);
-      setIsSubscribed(false);
       setShowCancelModal(false);
-      setRemainingSpots((prev) =>
-        Math.min(event.totalSpots || prev + expectedCount, prev + expectedCount)
-      );
-      setReservedTicketCount(1);
-      setTicketCount(1);
 
-      Alert.alert(
-        'Inscrição Cancelada',
-        'Sua participação foi cancelada com sucesso. O valor pago será estornado em até 3 dias úteis.'
-      );
+      if (isOnlyMine) {
+        const updatedCount = Math.max(1, expectedCount - 1);
+        setReservedTicketCount(updatedCount);
+        setTicketCount(updatedCount);
+        setUserSubscription((prev) =>
+          prev ? { ...prev, titularCancelled: true, ticketCount: updatedCount } : null
+        );
+        setRemainingSpots((prev) =>
+          Math.min(event.totalSpots || prev + 1, prev + 1)
+        );
+
+        Alert.alert(
+          'Vaga Cancelada',
+          'Sua vaga foi cancelada com sucesso. A inscrição dos seus acompanhantes continua ativa.'
+        );
+      } else {
+        removeSubscription(event.id);
+        removeSubscription(eventId);
+        setIsSubscribed(false);
+        setUserSubscription(null);
+        setRemainingSpots((prev) =>
+          Math.min(event.totalSpots || prev + expectedCount, prev + expectedCount)
+        );
+        setReservedTicketCount(1);
+        setTicketCount(1);
+
+        Alert.alert(
+          'Inscrição Cancelada',
+          'Sua participação foi cancelada com sucesso. O valor pago será estornado em até 3 dias úteis.'
+        );
+      }
     } finally {
       setIsCancelling(false);
     }
@@ -736,7 +789,10 @@ export default function DetalhesEvento({ navigation, route }) {
             ) : isSubscribed ? (
               <TouchableOpacity
                 style={styles.cancelSubscriptionButton}
-                onPress={() => setShowCancelModal(true)}
+                onPress={() => {
+                  setCancelChoice('only_mine');
+                  setShowCancelModal(true);
+                }}
                 activeOpacity={0.8}
               >
                 <Feather name="x" size={16} color="#C85A17" style={{ marginRight: 6 }} />
@@ -930,7 +986,7 @@ export default function DetalhesEvento({ navigation, route }) {
         onRequestClose={() => setShowCancelModal(false)}
       >
         <View style={styles.modalOverlay}>
-          <View style={styles.cancelModalCard}>
+          <View style={[styles.cancelModalCard, hasCompanions && styles.cancelModalCardWide]}>
             <TouchableOpacity
               style={styles.modalCloseButton}
               onPress={() => setShowCancelModal(false)}
@@ -940,11 +996,67 @@ export default function DetalhesEvento({ navigation, route }) {
             </TouchableOpacity>
 
             <Text style={styles.cancelModalTitle}>
-              Tem certeza que deseja cancelar sua inscrição?
+              {hasCompanions
+                ? 'Opções de Cancelamento'
+                : 'Tem certeza que deseja cancelar sua inscrição?'}
             </Text>
             <Text style={styles.cancelModalSubtitle}>
-              Ao cancelar, o valor pago será estornado em até 3 dias úteis.
+              {hasCompanions
+                ? 'Você possui acompanhantes cadastrados nesta trilha. Escolha como deseja prosseguir:'
+                : 'Ao cancelar, o valor pago será estornado em até 3 dias úteis.'}
             </Text>
+
+            {hasCompanions && (
+              <View style={styles.cancelOptionsContainer}>
+                <TouchableOpacity
+                  style={[
+                    styles.cancelOptionCard,
+                    cancelChoice === 'only_mine' && styles.cancelOptionCardSelected,
+                  ]}
+                  onPress={() => setCancelChoice('only_mine')}
+                  activeOpacity={0.8}
+                >
+                  <View
+                    style={[
+                      styles.cancelRadioCircle,
+                      cancelChoice === 'only_mine' && styles.cancelRadioCircleSelected,
+                    ]}
+                  >
+                    {cancelChoice === 'only_mine' && <View style={styles.cancelRadioInner} />}
+                  </View>
+                  <View style={styles.cancelOptionInfo}>
+                    <Text style={styles.cancelOptionTitle}>Somente a minha vaga</Text>
+                    <Text style={styles.cancelOptionDesc}>
+                      Cancela apenas a sua vaga. Seus acompanhantes continuarão inscritos na trilha.
+                    </Text>
+                  </View>
+                </TouchableOpacity>
+
+                <TouchableOpacity
+                  style={[
+                    styles.cancelOptionCard,
+                    cancelChoice === 'all' && styles.cancelOptionCardSelected,
+                  ]}
+                  onPress={() => setCancelChoice('all')}
+                  activeOpacity={0.8}
+                >
+                  <View
+                    style={[
+                      styles.cancelRadioCircle,
+                      cancelChoice === 'all' && styles.cancelRadioCircleSelected,
+                    ]}
+                  >
+                    {cancelChoice === 'all' && <View style={styles.cancelRadioInner} />}
+                  </View>
+                  <View style={styles.cancelOptionInfo}>
+                    <Text style={styles.cancelOptionTitle}>Minha vaga e acompanhantes</Text>
+                    <Text style={styles.cancelOptionDesc}>
+                      Cancela a inscrição de todos (você e acompanhantes) e libera todas as vagas.
+                    </Text>
+                  </View>
+                </TouchableOpacity>
+              </View>
+            )}
 
             <TouchableOpacity
               style={[styles.confirmCancelButton, isCancelling && styles.confirmCancelButtonDisabled]}
@@ -958,7 +1070,11 @@ export default function DetalhesEvento({ navigation, route }) {
                 <>
                   <Feather name="x" size={16} color="#C85A17" style={{ marginRight: 6 }} />
                   <Text style={styles.confirmCancelButtonText}>
-                    cancelar participação
+                    {hasCompanions
+                      ? cancelChoice === 'only_mine'
+                        ? 'Cancelar apenas minha vaga'
+                        : 'Cancelar todas as vagas'
+                      : 'cancelar participação'}
                   </Text>
                 </>
               )}
@@ -1498,6 +1614,60 @@ const styles = StyleSheet.create({
     color: '#C85A17',
     fontSize: 14,
     fontWeight: '600',
+  },
+  cancelModalCardWide: {
+    maxWidth: 345,
+  },
+  cancelOptionsContainer: {
+    width: '100%',
+    marginBottom: 18,
+    gap: 10,
+  },
+  cancelOptionCard: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    backgroundColor: '#FFFFFF',
+    borderWidth: 1.5,
+    borderColor: '#E5E7EB',
+    borderRadius: 14,
+    padding: 12,
+  },
+  cancelOptionCardSelected: {
+    borderColor: '#C85A17',
+    backgroundColor: '#FFF8F4',
+  },
+  cancelRadioCircle: {
+    width: 20,
+    height: 20,
+    borderRadius: 10,
+    borderWidth: 2,
+    borderColor: '#9CA3AF',
+    alignItems: 'center',
+    justifyContent: 'center',
+    marginRight: 10,
+  },
+  cancelRadioCircleSelected: {
+    borderColor: '#C85A17',
+  },
+  cancelRadioInner: {
+    width: 10,
+    height: 10,
+    borderRadius: 5,
+    backgroundColor: '#C85A17',
+  },
+  cancelOptionInfo: {
+    flex: 1,
+  },
+  cancelOptionTitle: {
+    fontSize: 13,
+    fontWeight: '700',
+    color: '#111827',
+    marginBottom: 2,
+  },
+  cancelOptionDesc: {
+    fontSize: 11.5,
+    color: '#6B7280',
+    lineHeight: 16,
   },
   companionsModalCard: {
     width: '100%',
